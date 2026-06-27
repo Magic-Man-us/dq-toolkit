@@ -1,0 +1,26 @@
+version: 2
+
+# Grouped weekly updates: at most one PR per ecosystem per week (not one per
+# dependency). Security updates still arrive separately and immediately, and the
+# OSV-Scanner + cargo-deny CI gates cover the advisory surface regardless.
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+
+  - package-ecosystem: cargo
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      cargo-minor-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: build

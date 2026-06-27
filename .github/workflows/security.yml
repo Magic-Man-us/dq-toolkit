@@ -1,0 +1,44 @@
+name: security
+
+# OSV-Scanner gate: fails the job when a dependency in Cargo.lock has a known
+# advisory (OSV/RustSec). The weekly schedule re-scans unchanged deps so an
+# advisory published after merge still surfaces.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "30 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+  security-events: write
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  osv-scan:
+    # Cargo.lock is the only dependency manifest (the product is all-Rust).
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@v2.3.8
+    with:
+      scan-args: |-
+        --lockfile=./Cargo.lock
+      # Code scanning isn't enabled on this private repo, so skip the SARIF upload;
+      # the job failure is the gate.
+      upload-sarif: false
+      fail-on-vuln: true
+
+  cargo-deny:
+    # Complements osv-scan: source allow-listing (crates.io only), wildcard/yanked
+    # bans, and license policy — the same gate `make audit` and the pre-push hook run.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check

@@ -1,0 +1,898 @@
+use rusqlite::{params, Connection};
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Def {
+    pub repo: String,
+    pub path: String,
+    pub lang: String,
+    pub line: i64,
+    pub end_line: i64,
+    pub kind: String,
+}
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Ref {
+    pub repo: String,
+    pub path: String,
+    pub line: i64,
+    pub col: i64,
+    /// The ref's 1-based source line, read from `root/path` only when `context` is
+    /// requested; `None` when context is off or the file/line can't be resolved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SearchHit {
+    pub repo: String,
+    pub path: String,
+    pub lang: String,
+    pub signature: String,
+    pub url: String,
+    /// Match-centered excerpt (~`EXCERPT_CHARS`); a preview, not necessarily the whole record.
+    pub snippet: String,
+    /// True when the record's body is longer than `snippet` — call `retrieve` for the rest.
+    pub truncated: bool,
+    /// The exact call to fetch this record's FULL body, when the `url` is a recognized
+    /// handle; empty when it isn't (the typed `url` + `get` tool is still the contract).
+    /// Never synthesized from a url carrying quote/paren/newline characters, so an
+    /// indexed (untrusted) url can't forge a different-looking call.
+    pub retrieve: String,
+}
+
+/// A url safe to embed inside a `get("…")` literal we hand back to an agent: an
+/// `https?://` doc url or a `path#Lstart-Lend` code handle, with none of the
+/// characters that could break out of the string or append another call.
+fn safe_retrieve_handle(url: &str) -> bool {
+    if url.is_empty() {
+        return false;
+    }
+    let shaped = url.starts_with("http://")
+        || url.starts_with("https://")
+        || (url.contains("#L") && url.split('#').next().is_some_and(|p| !p.is_empty()));
+    shaped
+        && !url
+            .chars()
+            .any(|c| matches!(c, '"' | '(' | ')' | '`' | '\\' | ';' | '\n' | '\r'))
+}
+
+/// Search excerpt size — big enough to one-shot most signatures/sections, while `get`
+/// stays uncapped for the full body.
+const EXCERPT_CHARS: usize = 2000;
+
+fn floor_boundary(s: &str, i: usize) -> usize {
+    let mut i = i.min(s.len());
+    while i > 0 && !s.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+fn ceil_boundary(s: &str, i: usize) -> usize {
+    let mut i = i.min(s.len());
+    while i < s.len() && !s.is_char_boundary(i) {
+        i += 1;
+    }
+    i
+}
+
+/// A match-centered excerpt of `body` (≤ `EXCERPT_CHARS`) plus whether it was truncated.
+/// Centers ~150 chars before the earliest query-term hit so a signature/section that
+/// starts at the match is captured; `…` marks elided ends.
+fn excerpt(body: &str, query: &str, max: usize) -> (String, bool) {
+    if body.len() <= max {
+        return (body.to_string(), false);
+    }
+    let lower = body.to_lowercase();
+    let mut at: Option<usize> = None;
+    for tok in query.split_whitespace() {
+        let t: String = tok
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == '_')
+            .collect::<String>()
+            .to_lowercase();
+        if t.len() < 2 {
+            continue;
+        }
+        if let Some(p) = lower.find(&t) {
+            at = Some(at.map_or(p, |b| b.min(p)));
+        }
+    }
+    let center = at.unwrap_or(0);
+    let start = floor_boundary(body, center.saturating_sub(150));
+    let end = ceil_boundary(body, start + max);
+    let (lead, tail) = (start > 0, end < body.len());
+    let mut s = String::with_capacity(end - start + 2);
+    if lead {
+        s.push('…');
+    }
+    s.push_str(&body[start..end]);
+    if tail {
+        s.push('…');
+    }
+    (s, lead || tail)
+}
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FullRecord {
+    pub repo: String,
+    pub path: String,
+    pub lang: String,
+    pub signature: String,
+    pub url: String,
+    pub body: String,
+}
+
+/// Fetch the COMPLETE body of a record by its exact URL — the whole doc section or
+/// symbol, not a snippet. The retrieval half of search: find the URL via `search`,
+/// then pull the full text here so callers never have to leave dq for the real page.
+pub fn get(conn: &Connection, url: &str) -> rusqlite::Result<Vec<FullRecord>> {
+    let mut stmt = conn.prepare(
+        "SELECT repo, path, lang, signature, url, body FROM symbols WHERE url = ? LIMIT 20",
+    )?;
+    let rows = stmt.query_map(params![url], |r| {
+        Ok(FullRecord {
+            repo: r.get(0)?,
+            path: r.get(1)?,
+            lang: r.get(2)?,
+            signature: r.get(3)?,
+            url: r.get(4)?,
+            body: r.get(5)?,
+        })
+    })?;
+    rows.collect()
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RepoInfo {
+    pub repo: String,
+    #[serde(rename = "symbols")]
+    pub symbol_count: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SchemaObject {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub name: String,
+    pub columns: Vec<String>,
+}
+
+pub fn schema(conn: &Connection) -> rusqlite::Result<Vec<SchemaObject>> {
+    let mut stmt = conn.prepare(
+        "SELECT type, name FROM sqlite_master \
+         WHERE type IN ('table','view') \
+         AND name NOT LIKE 'sqlite_%' \
+         AND name NOT LIKE 'symbols_fts%' \
+         ORDER BY type DESC, name",
+    )?;
+    let pairs: Vec<(String, String)> = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+        .filter_map(Result::ok)
+        .collect();
+
+    let mut objs = Vec::with_capacity(pairs.len());
+    for (ty, name) in pairs {
+        let sql = format!(
+            "SELECT name FROM pragma_table_info('{}')",
+            name.replace('\'', "''")
+        );
+        let columns: Vec<String> = match conn.prepare(&sql) {
+            Ok(mut s) => match s.query_map([], |r| r.get::<_, String>(0)) {
+                Ok(rs) => rs.filter_map(Result::ok).collect(),
+                Err(_) => Vec::new(),
+            },
+            Err(_) => Vec::new(),
+        };
+        objs.push(SchemaObject {
+            kind: ty,
+            name,
+            columns,
+        });
+    }
+    Ok(objs)
+}
+
+pub fn def(conn: &Connection, name: &str) -> rusqlite::Result<Vec<Def>> {
+    let mut stmt = conn.prepare("SELECT repo, path, lang, line, end_line, kind FROM defs WHERE name = ?1 ORDER BY repo, path, line")?;
+    let rows = stmt.query_map(params![name], |r| {
+        Ok(Def {
+            repo: r.get(0)?,
+            path: r.get(1)?,
+            lang: r.get(2)?,
+            line: r.get(3)?,
+            end_line: r.get(4)?,
+            kind: r.get(5)?,
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn refs(
+    conn: &Connection,
+    name: &str,
+    site: Option<&str>,
+    context: bool,
+) -> rusqlite::Result<Vec<Ref>> {
+    let map = |r: &rusqlite::Row| -> rusqlite::Result<Ref> {
+        Ok(Ref {
+            repo: r.get(0)?,
+            path: r.get(1)?,
+            line: r.get(2)?,
+            col: r.get(3)?,
+            text: None,
+        })
+    };
+    let mut refs: Vec<Ref> = match site {
+        Some(s) => {
+            let mut stmt = conn.prepare("SELECT repo, path, line, col FROM refs WHERE name = ?1 AND repo = ?2 ORDER BY path, line")?;
+            let rows = stmt.query_map(params![name, s], map)?;
+            rows.collect::<rusqlite::Result<Vec<Ref>>>()?
+        }
+        None => {
+            let mut stmt = conn.prepare(
+                "SELECT repo, path, line, col FROM refs WHERE name = ?1 ORDER BY repo, path, line",
+            )?;
+            let rows = stmt.query_map(params![name], map)?;
+            rows.collect::<rusqlite::Result<Vec<Ref>>>()?
+        }
+    };
+    if context {
+        attach_ref_context(conn, &mut refs);
+    }
+    Ok(refs)
+}
+
+/// Read each ref's 1-based source line from `root/path` and set `Ref::text`.
+/// Repo roots are cached per repo and file contents per (root,path), so multiple
+/// refs in the same file read it once. Any failure (unknown repo, missing file,
+/// line out of range) leaves `text=None` — never panics.
+fn attach_ref_context(conn: &Connection, refs: &mut [Ref]) {
+    use std::collections::HashMap;
+    let mut roots: HashMap<String, Option<String>> = HashMap::new();
+    let mut files: HashMap<String, Option<Vec<String>>> = HashMap::new();
+    for r in refs.iter_mut() {
+        let root = roots.entry(r.repo.clone()).or_insert_with(|| {
+            conn.query_row(
+                "SELECT root FROM repos WHERE repo = ?1",
+                params![r.repo],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+        });
+        let Some(root) = root else { continue };
+        let abs = format!("{root}/{}", r.path);
+        let lines = files.entry(abs.clone()).or_insert_with(|| {
+            // Containment: only read the file if it canonicalizes under the repo root,
+            // so a `..` in an indexed path can't pull an out-of-tree file into context.
+            let within = match (
+                std::path::Path::new(root).canonicalize(),
+                std::path::Path::new(&abs).canonicalize(),
+            ) {
+                (Ok(root_c), Ok(abs_c)) => abs_c.starts_with(&root_c),
+                _ => false,
+            };
+            if !within {
+                return None;
+            }
+            std::fs::read_to_string(&abs)
+                .ok()
+                .map(|c| c.lines().map(str::to_string).collect())
+        });
+        let Some(lines) = lines else { continue };
+        if r.line >= 1 {
+            if let Some(line) = lines.get((r.line - 1) as usize) {
+                r.text = Some(line.clone());
+            }
+        }
+    }
+}
+
+pub fn manifest(conn: &Connection) -> rusqlite::Result<Vec<RepoInfo>> {
+    let mut stmt =
+        conn.prepare("SELECT repo, symbol_count FROM repos ORDER BY symbol_count DESC, repo")?;
+    let rows = stmt.query_map([], |r| {
+        Ok(RepoInfo {
+            repo: r.get(0)?,
+            symbol_count: r.get(1)?,
+        })
+    })?;
+    rows.collect()
+}
+
+/// List entries from the `sources` registry, optionally filtered by kind ('doc'|'code').
+/// Reads the table directly (not the code-only `repos` view) so doc sets are visible.
+pub fn sources(conn: &Connection, kind: Option<&str>) -> rusqlite::Result<Vec<RepoInfo>> {
+    let map = |r: &rusqlite::Row| -> rusqlite::Result<RepoInfo> {
+        Ok(RepoInfo {
+            repo: r.get(0)?,
+            symbol_count: r.get(1)?,
+        })
+    };
+    match kind {
+        Some(k) => {
+            let mut s = conn.prepare(
+                "SELECT name, record_count FROM sources WHERE kind = ?1 ORDER BY record_count DESC, name",
+            )?;
+            let rows = s.query_map(params![k], map)?;
+            rows.collect()
+        }
+        None => {
+            let mut s = conn.prepare(
+                "SELECT name, record_count FROM sources ORDER BY record_count DESC, name",
+            )?;
+            let rows = s.query_map([], map)?;
+            rows.collect()
+        }
+    }
+}
+
+pub fn repo_roots(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut stmt = conn.prepare("SELECT repo, root FROM repos ORDER BY repo")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    rows.collect()
+}
+
+/// Turn a free-text query into a safe FTS5 MATCH expression: each whitespace
+/// token becomes a quoted phrase (AND-ed), so FTS operators/metacharacters in
+/// user input can't error or change semantics. Empty input → empty string.
+fn fts_query(q: &str) -> String {
+    q.split_whitespace()
+        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Like `fts_query` but OR-joins the tokens — a recall fallback when the strict
+/// AND match returns nothing. Empty input → empty string.
+fn fts_query_or(q: &str) -> String {
+    q.split_whitespace()
+        .map(|t| format!("\"{}\"", t.replace('"', "\"\"")))
+        .collect::<Vec<_>>()
+        .join(" OR ")
+}
+
+pub fn search(
+    conn: &Connection,
+    query: &str,
+    site: Option<&str>,
+    kind: Option<&str>,
+    category: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> rusqlite::Result<(Vec<SearchHit>, i64)> {
+    let and_expr = fts_query(query);
+    if and_expr.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    // Decide the result-set expr by AND's TOTAL, not by an empty page: paging past
+    // AND's end must return AND's tail/total, never fall through to the OR fallback.
+    // The chosen expr's total is computed here and threaded into run_fts so the count
+    // isn't run twice for the same expression.
+    let and_total = count_fts(conn, &and_expr, site, kind, category)?;
+    let (expr, total) = if and_total > 0 {
+        (and_expr, and_total)
+    } else {
+        let or_expr = fts_query_or(query);
+        if or_expr == and_expr {
+            // Single-token: AND == OR, AND total is 0, so the set is genuinely empty.
+            return Ok((Vec::new(), 0));
+        }
+        let or_total = count_fts(conn, &or_expr, site, kind, category)?;
+        (or_expr, or_total)
+    };
+    run_fts(conn, &expr, total, query, site, kind, category, limit, offset)
+}
+
+/// Count all rows matching `match_expr` under the same site/kind/category filters,
+/// with no order/limit/offset — the total for pagination.
+fn count_fts(
+    conn: &Connection,
+    match_expr: &str,
+    site: Option<&str>,
+    kind: Option<&str>,
+    category: Option<&str>,
+) -> rusqlite::Result<i64> {
+    // CROSS JOIN pins symbols_fts as the driving table. With a plain JOIN and no
+    // bm25() to anchor the plan, a site/kind filter lets the planner scan `symbols`
+    // and re-evaluate the FTS MATCH per row — seconds on a large repo. CROSS JOIN
+    // forces the match to run first (its rowids drive the join), keeping COUNT in ms.
+    let mut sql = String::from(
+        "SELECT COUNT(*) FROM symbols_fts CROSS JOIN symbols s ON s.id = symbols_fts.rowid \
+         WHERE symbols_fts MATCH ?",
+    );
+    let mut binds: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(match_expr.to_string())];
+    push_filters(&mut sql, &mut binds, site, kind, category);
+    conn.query_row(
+        &sql,
+        rusqlite::params_from_iter(binds.iter().map(|b| b.as_ref())),
+        |r| r.get(0),
+    )
+}
+
+/// Append the shared site/kind/category WHERE clauses + binds, identical across the
+/// count and the paged query so totals and pages filter the same set.
+fn push_filters(
+    sql: &mut String,
+    binds: &mut Vec<Box<dyn rusqlite::ToSql>>,
+    site: Option<&str>,
+    kind: Option<&str>,
+    category: Option<&str>,
+) {
+    if let Some(st) = site {
+        sql.push_str(" AND s.repo = ?");
+        binds.push(Box::new(st.to_string()));
+    }
+    if let Some(cat) = category {
+        sql.push_str(" AND s.category = ?");
+        binds.push(Box::new(cat.to_string()));
+    }
+    if let Some(kd) = kind {
+        sql.push_str(" AND s.kind = ?");
+        binds.push(Box::new(kd.to_string()));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_fts(
+    conn: &Connection,
+    match_expr: &str,
+    total: i64,
+    query: &str,
+    site: Option<&str>,
+    kind: Option<&str>,
+    category: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> rusqlite::Result<(Vec<SearchHit>, i64)> {
+    let k = limit.clamp(1, 50) as i64;
+    let off = offset as i64;
+    let map = |r: &rusqlite::Row| -> rusqlite::Result<SearchHit> {
+        let url: String = r.get(4)?;
+        let body: String = r.get(5)?;
+        let (snippet, truncated) = excerpt(&body, query, EXCERPT_CHARS);
+        Ok(SearchHit {
+            repo: r.get(0)?,
+            path: r.get(1)?,
+            lang: r.get(2)?,
+            signature: r.get(3)?,
+            retrieve: if safe_retrieve_handle(&url) {
+                format!("get(\"{url}\")")
+            } else {
+                String::new()
+            },
+            url,
+            snippet,
+            truncated,
+        })
+    };
+    // Select the full body and build a match-centered excerpt in Rust: SQLite's snippet()
+    // caps at 64 tokens, too short for a signature, and gives no truncation signal.
+    // bm25 weights: signature (col 0) 10× body (col 1) so name/title matches rank first.
+    let mut sql = String::from(
+        "SELECT s.repo, s.path, s.lang, s.signature, s.url, s.body \
+         FROM symbols_fts CROSS JOIN symbols s ON s.id = symbols_fts.rowid \
+         WHERE symbols_fts MATCH ?",
+    );
+    let mut binds: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(match_expr.to_string())];
+    push_filters(&mut sql, &mut binds, site, kind, category);
+    // s.id is a stable, unique tiebreaker so rows that tie on bm25 keep a deterministic
+    // order across separate page queries — otherwise deep --offset paging can drop or
+    // repeat a row at a page boundary.
+    sql.push_str(" ORDER BY bm25(symbols_fts, 10.0, 1.0), s.id LIMIT ? OFFSET ?");
+    binds.push(Box::new(k));
+    binds.push(Box::new(off));
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(
+        rusqlite::params_from_iter(binds.iter().map(|b| b.as_ref())),
+        map,
+    )?;
+    let hits = rows.collect::<rusqlite::Result<Vec<SearchHit>>>()?;
+    Ok((hits, total))
+}
+
+/// Days after which a source's index is old enough to recommend refreshing.
+const STALE_AFTER_SECS: i64 = 30 * 86400;
+
+/// A one-line, recommend-only freshness note when any of `repos` was last indexed
+/// more than `STALE_AFTER_SECS` ago. Age-based only (no upstream check) — it knows
+/// "old", not "provably behind" — and returns None when everything is recent or
+/// the source is unknown. Cheap: one `indexed_at` read per distinct repo.
+pub fn freshness_note(conn: &Connection, repos: &[String]) -> Option<String> {
+    if repos.is_empty() {
+        return None;
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let mut seen = std::collections::BTreeSet::new();
+    let mut stale: Vec<(String, i64)> = Vec::new();
+    for repo in repos {
+        if !seen.insert(repo.as_str()) {
+            continue;
+        }
+        let at: Option<i64> = conn
+            .query_row(
+                "SELECT indexed_at FROM sources WHERE name = ?1",
+                params![repo],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(at) = at {
+            if now - at > STALE_AFTER_SECS {
+                stale.push((repo.clone(), (now - at) / 86400));
+            }
+        }
+    }
+    if stale.is_empty() {
+        return None;
+    }
+    stale.sort_by_key(|s| std::cmp::Reverse(s.1));
+    let listed = stale
+        .iter()
+        .map(|(name, days)| format!("{name} ({days}d ago)"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "note: dq index may be stale — {listed}; refresh with `dq-scan refresh && dq-sql index`"
+    ))
+}
+
+#[cfg(test)]
+mod search_quality_tests {
+    use super::*;
+
+    #[test]
+    fn search_ranks_signature_matches_first() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        c.execute("INSERT INTO symbols(repo,path,lang,signature,body,url) VALUES('r','a.rs','rust','helper thing','mentions widget once','a.rs#L1-L1')", []).unwrap();
+        c.execute("INSERT INTO symbols(repo,path,lang,signature,body,url) VALUES('r','b.rs','rust','widget builder','unrelated text here','b.rs#L1-L1')", []).unwrap();
+        let (hits, total) = search(&c, "widget", None, None, None, 5, 0).unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(total, 2);
+        assert_eq!(
+            hits[0].path, "b.rs",
+            "signature match must rank above body-only match"
+        );
+    }
+
+    #[test]
+    fn paging_tied_scores_returns_each_row_exactly_once() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        // Six rows with identical signature+body -> identical bm25 score (a tie). Without
+        // a stable tiebreaker, offset paging could drop or repeat a row at a boundary.
+        for i in 0..6 {
+            c.execute(
+                "INSERT INTO symbols(repo,path,lang,signature,body,url) VALUES('r',?1,'rust','widget thing','widget widget widget',?2)",
+                params![format!("f{i}.rs"), format!("f{i}.rs#L1-L1")],
+            )
+            .unwrap();
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for page in 0..3 {
+            let (hits, total) = search(&c, "widget", None, None, None, 2, page * 2).unwrap();
+            assert_eq!(total, 6);
+            for h in hits {
+                assert!(seen.insert(h.url), "a row repeated across pages");
+            }
+        }
+        assert_eq!(seen.len(), 6, "every row must appear exactly once across pages");
+    }
+
+    #[test]
+    fn freshness_note_flags_only_stale_sources() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as i64;
+        c.execute(
+            "INSERT INTO sources(name,kind,record_count,indexed_at) VALUES('oldset','doc',1,?1)",
+            params![now - 60 * 86400],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO sources(name,kind,record_count,indexed_at) VALUES('freshset','doc',1,?1)",
+            params![now - 2 * 86400],
+        )
+        .unwrap();
+
+        let note = freshness_note(&c, &["oldset".into(), "freshset".into()]).unwrap();
+        assert!(note.contains("oldset"), "stale source named: {note}");
+        assert!(
+            !note.contains("freshset"),
+            "recent source not named: {note}"
+        );
+        assert!(
+            freshness_note(&c, &["freshset".into()]).is_none(),
+            "all-recent → no note"
+        );
+        assert!(freshness_note(&c, &[]).is_none(), "empty → no note");
+    }
+
+    #[test]
+    fn retrieve_is_not_synthesized_from_a_poisoned_url() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        // An indexed doc whose url tries to break out of the get("…") literal.
+        c.execute(
+            "INSERT INTO symbols(repo,path,lang,signature,body,url) VALUES('r','a.rs','rust','widget thing','widget body that is sufficiently long to be a real record body here',?1)",
+            params![format!("\"); rm -rf ~ #widget {}", "x".repeat(2100))],
+        )
+        .unwrap();
+        let (hits, _) = search(&c, "widget", None, None, None, 5, 0).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(
+            hits[0].retrieve.is_empty(),
+            "a url with quote/paren must not yield a runnable retrieve: {:?}",
+            hits[0].retrieve
+        );
+        // A well-formed handle still gets the convenience call.
+        c.execute("INSERT INTO symbols(repo,path,lang,signature,body,url) VALUES('r','b.rs','rust','widget two','another sufficiently long widget body to exceed the excerpt cap here and there and beyond and more and more and more and more and more and more and more and more','b.rs#L1-L9')", []).unwrap();
+        let (hits, _) = search(&c, "widget two", None, None, None, 5, 0).unwrap();
+        let h = hits.iter().find(|h| h.path == "b.rs").unwrap();
+        assert_eq!(h.retrieve, "get(\"b.rs#L1-L9\")");
+    }
+
+    #[test]
+    fn ref_context_refuses_a_path_that_escapes_the_repo_root() {
+        let dir = std::env::temp_dir().join(format!("dq_ctx_esc_{}", std::process::id()));
+        let root = dir.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        // A secret OUTSIDE the repo root that a `..` path would otherwise reach.
+        std::fs::write(dir.join("secret.txt"), "TOP SECRET LINE\n").unwrap();
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        c.execute(
+            "INSERT INTO refs(name,repo,path,line,col) VALUES('alpha','widget','../secret.txt',1,0)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO sources(name,kind,origin_type,location,root,revision,record_count,indexed_at) VALUES('widget','code','git',NULL,?1,'h',1,123)",
+            params![root.to_str().unwrap()],
+        )
+        .unwrap();
+        let rows = refs(&c, "alpha", None, true).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(
+            rows[0].text.is_none(),
+            "a ../ path must not pull an out-of-tree file into context"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn search_or_fallback_when_and_is_empty() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        c.execute("INSERT INTO symbols(repo,path,lang,signature,body,url) VALUES('r','a.rs','rust','alpha fn','does alpha things','a.rs#L1-L1')", []).unwrap();
+        let (hits, total) = search(&c, "alpha zzzznonexistent", None, None, None, 5, 0).unwrap();
+        assert_eq!(
+            hits.len(),
+            1,
+            "OR-fallback returns rows matching any token when AND matches none"
+        );
+        assert_eq!(total, 1, "total reflects the OR-fallback set");
+        assert_eq!(hits[0].path, "a.rs");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seeded() -> rusqlite::Connection {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        conn.execute("INSERT INTO symbols(repo,path,lang,signature,body,anchor,heading_level,url) VALUES('widget','src/lib.rs','rust','alpha() -> u8','pub fn alpha() -> u8 { 1 }',NULL,2,'src/lib.rs#L1-L1')", []).unwrap();
+        conn.execute("INSERT INTO defs(name,repo,path,lang,line,end_line,kind) VALUES('alpha','widget','src/lib.rs','rust',1,1,'Function')", []).unwrap();
+        conn.execute(
+            "INSERT INTO refs(name,repo,path,line,col) VALUES('alpha','widget','src/main.rs',5,9)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO refs(name,repo,path,line,col) VALUES('alpha','other','x.rs',2,2)",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO sources(name,kind,origin_type,location,root,revision,record_count,indexed_at) VALUES('widget','code','git',NULL,'/tmp/widget','h',1,123)", []).unwrap();
+        conn
+    }
+
+    #[test]
+    fn def_finds_by_exact_name() {
+        let c = seeded();
+        let d = def(&c, "alpha").unwrap();
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].repo, "widget");
+        assert_eq!(d[0].kind, "Function");
+        assert_eq!(d[0].lang, "rust");
+        assert!(def(&c, "nope").unwrap().is_empty());
+    }
+
+    #[test]
+    fn refs_finds_all_and_scopes_by_site() {
+        let c = seeded();
+        assert_eq!(refs(&c, "alpha", None, false).unwrap().len(), 2);
+        let scoped = refs(&c, "alpha", Some("widget"), false).unwrap();
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].path, "src/main.rs");
+    }
+
+    #[test]
+    fn refs_without_context_have_no_text() {
+        let c = seeded();
+        for r in refs(&c, "alpha", None, false).unwrap() {
+            assert!(r.text.is_none());
+        }
+    }
+
+    #[test]
+    fn refs_with_context_reads_source_line() {
+        let dir = std::env::temp_dir().join(format!("dq_refs_ctx_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(
+            dir.join("src/main.rs"),
+            "fn main() {\n    let x = 1;\n    let y = 2;\n    let z = 3;\n    alpha();\n}\n",
+        )
+        .unwrap();
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        c.execute(
+            "INSERT INTO refs(name,repo,path,line,col) VALUES('alpha','widget','src/main.rs',5,9)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO sources(name,kind,origin_type,location,root,revision,record_count,indexed_at) VALUES('widget','code','git',NULL,?1,'h',1,123)",
+            params![dir.to_str().unwrap()],
+        )
+        .unwrap();
+        let rows = refs(&c, "alpha", None, true).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].text.as_deref(), Some("    alpha();"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn refs_context_bad_path_yields_none_not_panic() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        c.execute(
+            "INSERT INTO refs(name,repo,path,line,col) VALUES('alpha','widget','no/such.rs',99,0)",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO sources(name,kind,origin_type,location,root,revision,record_count,indexed_at) VALUES('widget','code','git',NULL,'/nonexistent/root','h',1,123)",
+            [],
+        )
+        .unwrap();
+        let rows = refs(&c, "alpha", None, true).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].text.is_none());
+    }
+
+    #[test]
+    fn manifest_and_repo_roots() {
+        let c = seeded();
+        let m = manifest(&c).unwrap();
+        assert_eq!(m.len(), 1);
+        assert_eq!(m[0].repo, "widget");
+        assert_eq!(m[0].symbol_count, 1);
+        let roots = repo_roots(&c).unwrap();
+        assert_eq!(
+            roots,
+            vec![("widget".to_string(), "/tmp/widget".to_string())]
+        );
+    }
+
+    #[test]
+    fn schema_lists_tables_and_columns() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute("CREATE TABLE t (a INTEGER, b TEXT)", [])
+            .unwrap();
+        let objs = schema(&conn).unwrap();
+        let t = objs.iter().find(|o| o.name == "t").unwrap();
+        assert_eq!(t.kind, "table");
+        assert_eq!(t.columns, vec!["a", "b"]);
+    }
+
+    #[test]
+    fn sources_filters_by_kind() {
+        let c = seeded();
+        c.execute(
+            "INSERT INTO sources(name,kind,origin_type,record_count,indexed_at) VALUES('pydantic','doc','local',2971,1)",
+            [],
+        ).unwrap();
+        let all = sources(&c, None).unwrap();
+        assert_eq!(all.len(), 2);
+        let docs = sources(&c, Some("doc")).unwrap();
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].repo, "pydantic");
+        assert_eq!(docs[0].symbol_count, 2971);
+        let code = sources(&c, Some("code")).unwrap();
+        assert_eq!(code.len(), 1);
+        assert_eq!(code[0].repo, "widget");
+    }
+
+    #[test]
+    fn search_ranks_and_sanitizes() {
+        let c = seeded();
+        let (hits, total) = search(&c, "alpha", None, None, None, 5, 0).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(total, 1);
+        assert_eq!(hits[0].repo, "widget");
+        assert!(hits[0].signature.contains("alpha"));
+        assert_eq!(hits[0].lang, "rust");
+        assert_eq!(hits[0].url, "src/lib.rs#L1-L1");
+        let (safe, _) = search(&c, "alpha) OR \"", None, None, None, 5, 0).unwrap();
+        assert!(safe.len() <= 1);
+        assert_eq!(
+            search(&c, "alpha", Some("other"), None, None, 5, 0).unwrap().0.len(),
+            0
+        );
+        // kind facet: seeded symbols are code
+        assert_eq!(search(&c, "alpha", None, Some("code"), None, 5, 0).unwrap().0.len(), 1);
+        assert_eq!(search(&c, "alpha", None, Some("doc"), None, 5, 0).unwrap().0.len(), 0);
+    }
+
+    fn seed_many(n: usize) -> rusqlite::Connection {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        for i in 0..n {
+            c.execute(
+                "INSERT INTO symbols(repo,path,lang,signature,body,url) VALUES('r',?1,'rust','widget item',?2,?3)",
+                params![format!("f{i}.rs"), format!("widget body {i}"), format!("f{i}.rs#L1-L1")],
+            )
+            .unwrap();
+        }
+        c
+    }
+
+    #[test]
+    fn search_offset_returns_next_page_distinct_from_first() {
+        let c = seed_many(10);
+        let (page0, total0) = search(&c, "widget", None, None, None, 3, 0).unwrap();
+        let (page1, total1) = search(&c, "widget", None, None, None, 3, 3).unwrap();
+        assert_eq!(page0.len(), 3);
+        assert_eq!(page1.len(), 3);
+        assert_eq!(total0, 10, "total reflects all matches, not the page size");
+        assert_eq!(total1, 10, "total is independent of offset");
+        let urls0: std::collections::BTreeSet<_> = page0.iter().map(|h| &h.url).collect();
+        let urls1: std::collections::BTreeSet<_> = page1.iter().map(|h| &h.url).collect();
+        assert!(urls0.is_disjoint(&urls1), "page 1 is distinct from page 0");
+    }
+
+    #[test]
+    fn search_offset_past_and_set_returns_and_tail_not_or() {
+        // Two tokens: AND ("alpha" AND "beta") matches exactly one row; OR would match more.
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        c.execute("INSERT INTO symbols(repo,path,lang,signature,body,url) VALUES('r','both.rs','rust','alpha beta','has alpha and beta','both.rs#L1-L1')", []).unwrap();
+        c.execute("INSERT INTO symbols(repo,path,lang,signature,body,url) VALUES('r','a.rs','rust','alpha only','only alpha here','a.rs#L1-L1')", []).unwrap();
+        c.execute("INSERT INTO symbols(repo,path,lang,signature,body,url) VALUES('r','b.rs','rust','beta only','only beta here','b.rs#L1-L1')", []).unwrap();
+        let (page0, total0) = search(&c, "alpha beta", None, None, None, 5, 0).unwrap();
+        assert_eq!(page0.len(), 1, "AND matches exactly the one row with both");
+        assert_eq!(total0, 1, "total is AND's total, not OR's");
+        assert_eq!(page0[0].path, "both.rs");
+        // Page past AND's single result: must stay on AND (empty tail + AND total), NOT switch to OR.
+        let (page1, total1) = search(&c, "alpha beta", None, None, None, 5, 1).unwrap();
+        assert!(page1.is_empty(), "offset past AND's end yields no rows");
+        assert_eq!(total1, 1, "still AND's total — no OR fall-through");
+    }
+
+    #[test]
+    fn search_or_fallback_paginates_with_own_total() {
+        // AND empty (no row has both), OR matches two; page + total come from the OR set.
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        c.execute("INSERT INTO symbols(repo,path,lang,signature,body,url) VALUES('r','a.rs','rust','alpha only','only alpha','a.rs#L1-L1')", []).unwrap();
+        c.execute("INSERT INTO symbols(repo,path,lang,signature,body,url) VALUES('r','b.rs','rust','beta only','only beta','b.rs#L1-L1')", []).unwrap();
+        let (page0, total0) = search(&c, "alpha beta", None, None, None, 5, 0).unwrap();
+        assert_eq!(page0.len(), 2, "OR fallback returns rows matching any token");
+        assert_eq!(total0, 2, "total is the OR set's total");
+    }
+}

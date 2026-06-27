@@ -1,0 +1,25 @@
+lexical eval — 18 queries, k=10 (search is lexical/BM25 only; vector/hybrid removed in the Rust port)
+captured after excluding changelog/version-history pages from the doc sets
+
+dq search eval — dq-sql
+
+  claude-code   R@1 40.0%   R@5 70.0%   R@10 80.0%   MRR 0.519   (n=10)
+  strands       R@1 37.5%   R@5 50.0%   R@10 75.0%   MRR 0.438   (n=8)
+  ------------------------------------------------------------
+  ALL           R@1 38.9%   R@5 61.1%   R@10 77.8%   MRR 0.483   (n=18)
+
+misses / weak (rank 0 or >5):
+  rank >10: [claude-code] run a command automatically after each edit
+        got: code.claude.com/docs/en/desktop#configure-preview-servers
+  rank >10: [claude-code] only allow claude to touch certain folders
+        got: code.claude.com/docs/en/headless#auto-approve-tools
+  rank 9: [claude-code] review a change before applying it
+        got: code.claude.com/docs/en/code-review#review-a-diff-locally
+  rank 8: [strands] pause and get human approval mid-run
+        got: strandsagents.com/docs/user-guide/concepts/agents/interventions/index#preemptive-approval-agent-doesnt-pause
+  rank >10: [strands] persist agent state to disk
+        got: strandsagents.com/docs/api/python/strands.vended_interventions.cedar.cedar_authorization/index#cedarauthorization
+  rank >10: [strands] get structured typed output back
+        got: strandsagents.com/docs/api/python/strands.models.model/index#model
+  rank 8: [strands] pick which LLM provider to use
+        got: strandsagents.com/docs/user-guide/build-with-ai/index#when-to-use-llmstxt

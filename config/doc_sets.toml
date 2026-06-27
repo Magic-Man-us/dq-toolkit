@@ -1,0 +1,487 @@
+# Documentation set registry.
+# Each [[sets]] entry defines a doc corpus embedded at compile time.
+# Add a new entry + rebuild to index any documentation.
+#
+# Each [[sets.ingest]] recipe maps one upstream -> one output JSONL file, so
+# `dq-ingest refresh` can re-fetch a set when its upstream changes. `output`
+# must be one of the set's jsonl_files. A wrong location/docs_path makes refresh
+# fail safe (keep old data); only base_url affects record URLs.
+
+# Applied to every recipe's `exclude` (case-insensitive). Changelog/version-history
+# pages are keyword-dense noise that outranks real docs; exclude them everywhere.
+default_exclude = ["changelog"]
+
+[[sets]]
+name = "pydantic"
+display_name = "Pydantic Documentation"
+description = "Pydantic v2 models, validators, serialization — plus Pydantic AI and Pydantic Settings"
+tags = ["python"]
+data_dir = "data"
+jsonl_files = ["pydantic.jsonl", "pydantic_ai.jsonl", "pydantic_settings.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "User-facing markdown documentation"
+
+[[sets.origin_rules]]
+prefix = ""
+value = "source"
+description = "Python source code docstrings"
+
+[[sets.ingest]]
+kind = "url"
+location = "https://docs.pydantic.dev/latest/llms.txt"
+output = "pydantic.jsonl"
+site = "pydantic"
+base_url = "https://pydantic.dev/docs/validation/latest"
+
+[[sets.ingest]]
+kind = "url"
+location = "https://ai.pydantic.dev/llms.txt"
+output = "pydantic_ai.jsonl"
+site = "pydantic_ai"
+base_url = "https://pydantic.dev/docs/ai"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/pydantic/pydantic-settings.git"
+output = "pydantic_settings.jsonl"
+exclude = ["theme"]
+site = "pydantic_settings"
+base_url = "https://docs.pydantic.dev/latest"
+docs_path = "docs"
+branch = "main"
+
+[[sets]]
+name = "claude-code"
+display_name = "Claude Code Documentation"
+description = "Claude Code: hooks, settings, slash commands, MCP, subagents, plugins (docs + repo + GitHub Action)"
+tags = ["tool"]
+data_dir = "data"
+jsonl_files = ["claude_code.jsonl", "claude_code_repo.jsonl", "claude_code_action.jsonl", "claude_agent_sdk_python.jsonl", "claude_agent_sdk_typescript.jsonl", "claude_code_monitoring.jsonl", "claude_code_security_review.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "Official Claude Code documentation"
+
+[[sets.ingest]]
+kind = "url"
+location = "https://code.claude.com/docs/llms.txt"
+output = "claude_code.jsonl"
+site = "claude_code"
+base_url = "https://code.claude.com/docs"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/anthropics/claude-code.git"
+output = "claude_code_repo.jsonl"
+url_style = "github_blob"
+site = "claude_code_repo"
+base_url = "https://github.com/anthropics/claude-code/blob/main"
+docs_path = "."
+branch = "main"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/anthropics/claude-code-action.git"
+output = "claude_code_action.jsonl"
+url_style = "github_blob"
+site = "claude_code_action"
+base_url = "https://github.com/anthropics/claude-code-action/blob/main"
+docs_path = "."
+branch = "main"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/anthropics/claude-agent-sdk-python.git"
+output = "claude_agent_sdk_python.jsonl"
+url_style = "github_blob"
+site = "claude_agent_sdk_python"
+base_url = "https://github.com/anthropics/claude-agent-sdk-python/blob/main"
+docs_path = "."
+branch = "main"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/anthropics/claude-agent-sdk-typescript.git"
+output = "claude_agent_sdk_typescript.jsonl"
+url_style = "github_blob"
+site = "claude_agent_sdk_typescript"
+base_url = "https://github.com/anthropics/claude-agent-sdk-typescript/blob/main"
+docs_path = "."
+branch = "main"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/anthropics/claude-code-monitoring-guide.git"
+output = "claude_code_monitoring.jsonl"
+url_style = "github_blob"
+site = "claude_code_monitoring"
+base_url = "https://github.com/anthropics/claude-code-monitoring-guide/blob/main"
+docs_path = "."
+branch = "main"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/anthropics/claude-code-security-review.git"
+output = "claude_code_security_review.jsonl"
+url_style = "github_blob"
+site = "claude_code_security_review"
+base_url = "https://github.com/anthropics/claude-code-security-review/blob/main"
+docs_path = "."
+branch = "main"
+
+[[sets]]
+name = "sqlalchemy"
+display_name = "SQLAlchemy Documentation"
+description = "SQLAlchemy ORM and Core: sessions, models, queries, relationships"
+tags = ["python"]
+data_dir = "data"
+jsonl_files = ["sqlalchemy.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "SQLAlchemy user-facing documentation"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/sqlalchemy/sqlalchemy.git"
+output = "sqlalchemy.jsonl"
+site = "sqlalchemy"
+base_url = "https://docs.sqlalchemy.org/en/20"
+docs_path = "doc/build"
+branch = "main"
+
+[[sets]]
+name = "rust"
+display_name = "Rust Language Documentation"
+description = "The Rust Book, the Reference, and Rust by Example"
+tags = ["rust"]
+data_dir = "data"
+jsonl_files = ["rust.jsonl", "rust_reference.jsonl", "rust_by_example.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "Rust language documentation"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/rust-lang/book.git"
+output = "rust.jsonl"
+url_style = "mdbook"
+exclude = ["SUMMARY.md"]
+site = "rust"
+base_url = "https://doc.rust-lang.org/book"
+docs_path = "src"
+branch = "main"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/rust-lang/reference.git"
+output = "rust_reference.jsonl"
+url_style = "mdbook"
+exclude = ["SUMMARY.md", "shebang"]
+site = "rust_reference"
+base_url = "https://doc.rust-lang.org/reference"
+docs_path = "src"
+branch = "master"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/rust-lang/rust-by-example.git"
+output = "rust_by_example.jsonl"
+url_style = "mdbook"
+exclude = ["SUMMARY.md"]
+site = "rust_by_example"
+base_url = "https://doc.rust-lang.org/rust-by-example"
+docs_path = "src"
+branch = "master"
+
+[[sets]]
+name = "fastapi"
+display_name = "FastAPI Documentation"
+description = "FastAPI: routing, dependencies, request/response models, async"
+tags = ["python"]
+data_dir = "data"
+jsonl_files = ["fastapi.jsonl", "fastapi_api.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "FastAPI user-facing documentation"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/fastapi/fastapi.git"
+output = "fastapi.jsonl"
+site = "fastapi"
+base_url = "https://fastapi.tiangolo.com"
+docs_path = "docs/en/docs"
+branch = "master"
+
+[[sets.ingest]]
+kind = "pkg"
+location = "fastapi"
+output = "fastapi_api.jsonl"
+site = "fastapi"
+base_url = "https://github.com/fastapi/fastapi/blob/master"
+lang = "python"
+
+[[sets]]
+name = "react"
+display_name = "React Documentation"
+description = "React: hooks, components, rendering, state"
+tags = ["node"]
+data_dir = "data"
+jsonl_files = ["react.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "React official documentation"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/reactjs/react.dev.git"
+output = "react.jsonl"
+exclude = ["errors/generic", "learn/rsc-sandbox-test"]
+url_style = "clean"
+site = "react"
+base_url = "https://react.dev"
+docs_path = "src/content"
+branch = "main"
+
+[[sets]]
+name = "preact"
+display_name = "Preact Documentation"
+description = "Preact: components, hooks, signals (React-compatible)"
+tags = ["node"]
+data_dir = "data"
+jsonl_files = ["preact.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "Preact documentation"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/preactjs/preact-www.git"
+output = "preact.jsonl"
+site = "preact"
+base_url = "https://preactjs.com"
+docs_path = "content/en"
+branch = "master"
+
+[[sets]]
+name = "zustand"
+display_name = "Zustand Documentation"
+description = "Zustand state management for React"
+tags = ["node"]
+data_dir = "data"
+jsonl_files = ["zustand.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "Zustand state management documentation"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/pmndrs/zustand.git"
+output = "zustand.jsonl"
+site = "zustand"
+base_url = "https://zustand.docs.pmnd.rs"
+docs_path = "docs"
+branch = "main"
+
+[[sets]]
+name = "cloudscape"
+display_name = "Cloudscape Design System"
+description = "Cloudscape Design System components and patterns"
+tags = ["node"]
+data_dir = "data"
+jsonl_files = ["cloudscape.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "Cloudscape component documentation"
+
+[[sets.ingest]]
+kind = "url"
+location = "https://cloudscape.design/llms.txt"
+output = "cloudscape.jsonl"
+exclude = ["responsive-development", "snippets-content"]
+url_style = "clean"
+site = "cloudscape"
+base_url = "https://cloudscape.design"
+
+[[sets]]
+name = "tanstack-query"
+display_name = "TanStack Query Documentation"
+description = "TanStack Query: queries, mutations, caching, invalidation"
+tags = ["node"]
+data_dir = "data"
+jsonl_files = ["tanstack_query.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "TanStack Query documentation"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/TanStack/query.git"
+output = "tanstack_query.jsonl"
+site = "tanstack_query"
+base_url = "https://tanstack.com/query/latest/docs"
+docs_path = "docs"
+branch = "main"
+
+[[sets]]
+name = "rusqlite"
+display_name = "Rusqlite Documentation"
+description = "Rusqlite: Rust SQLite bindings API reference"
+tags = ["rust"]
+data_dir = "data"
+jsonl_files = ["rusqlite.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "Rusqlite Rust API reference"
+
+[[sets.ingest]]
+kind = "pkg"
+location = "rusqlite"
+output = "rusqlite.jsonl"
+site = "rusqlite"
+base_url = "https://docs.rs/rusqlite/latest/rusqlite"
+lang = "rust"
+
+[[sets]]
+name = "mcp-py"
+display_name = "Python MCP SDK (FastMCP)"
+description = "MCP Python SDK (Model Context Protocol): servers, tools, resources, prompts"
+tags = ["python"]
+data_dir = "data"
+jsonl_files = ["mcp-py.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "Python MCP SDK / FastMCP documentation"
+
+[[sets.ingest]]
+kind = "git"
+location = "https://github.com/modelcontextprotocol/python-sdk.git"
+output = "mcp-py.jsonl"
+url_style = "github_blob"
+site = "mcp-py"
+base_url = "https://github.com/modelcontextprotocol/python-sdk/blob/main"
+docs_path = "."
+branch = "main"
+
+[[sets]]
+name = "logfire"
+display_name = "Pydantic Logfire Documentation"
+description = "Pydantic Logfire: OpenTelemetry-based AI/LLM observability — tracing, metrics, SQL queries, SDK integrations"
+tags = ["python"]
+data_dir = "data"
+jsonl_files = ["logfire.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "Pydantic Logfire documentation"
+
+[[sets.ingest]]
+kind = "url"
+location = "https://logfire.pydantic.dev/docs/llms.txt"
+output = "logfire.jsonl"
+site = "logfire"
+base_url = "https://pydantic.dev/docs/logfire"
+
+[[sets]]
+name = "strands"
+display_name = "Strands Agents SDK Documentation"
+description = "Strands Agents: model-driven AI agent SDK (Python + TypeScript) — agent loop, tools, MCP, multi-agent, streaming, sessions, full API reference"
+tags = ["python", "node"]
+data_dir = "data"
+jsonl_files = ["strands.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "Strands Agents SDK documentation"
+
+[[sets.ingest]]
+kind = "url"
+location = "https://strandsagents.com/llms.txt"
+output = "strands.jsonl"
+site = "strands"
+base_url = "https://strandsagents.com"
+# Pages strandsagents.com/llms.txt omits — added inline (the additive counterpart
+# of `exclude`). Add a line here if the upstream index drops another page.
+include = [
+  "https://strandsagents.com/docs/user-guide/observability-evaluation/evaluation/index.md",
+  "https://strandsagents.com/docs/user-guide/evals-sdk/how-to/agentcore_evaluation_dashboard/index.md",
+  "https://strandsagents.com/docs/community/tools/strands-google/index.md",
+  "https://strandsagents.com/docs/community/tools/strands-perplexity/index.md",
+]
+
+[[sets]]
+name = "fastmcp"
+display_name = "FastMCP Documentation"
+description = "FastMCP: the fast, Pythonic way to build MCP servers and clients — tools, resources, prompts, auth, transports, CLI"
+tags = ["python"]
+data_dir = "data"
+jsonl_files = ["fastmcp.jsonl"]
+category_prefix = "docs/"
+
+[[sets.ingest]]
+kind = "url"
+location = "https://gofastmcp.com/llms.txt"
+output = "fastmcp.jsonl"
+site = "fastmcp"
+base_url = "https://gofastmcp.com"
+
+[[sets]]
+name = "agent-skills"
+display_name = "Agent Skills Documentation"
+description = "Anthropic Agent Skills: authoring best practices, SKILL.md structure, progressive disclosure, evaluation, enterprise governance, and the API skills guide"
+tags = ["tool"]
+data_dir = "data"
+jsonl_files = ["agent-skills.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "Official Anthropic Agent Skills documentation"
+
+[[sets.ingest]]
+kind = "url"
+location = "config/sources/agent-skills.llms.txt"
+output = "agent-skills.jsonl"
+site = "agent-skills"
+base_url = "https://platform.claude.com"

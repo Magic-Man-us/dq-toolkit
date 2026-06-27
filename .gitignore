@@ -1,0 +1,15 @@
+# Rust build output
+/target/
+
+# Compiled binaries (produced by `make plugin`)
+/bin/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Editor / OS
+*.swp
+*.swo
+.DS_Store

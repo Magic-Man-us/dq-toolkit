@@ -1,0 +1,453 @@
+//! The 11 read-only dq tools: their MCP input schemas and the dispatch that maps
+//! each call to one or more `dq-sql` invocations. Lexical (BM25) search only —
+//! the engine is the query authority; this layer is typed glue.
+
+use crate::dq::{self, EngineError};
+use serde_json::{json, Value};
+
+/// Ceiling on the cumulative body bytes a single composed call (e.g. `get_many`) may
+/// return, so a long url list can't compose an unbounded result the parent must buffer.
+const MAX_COMPOSED_BYTES: usize = 8_000_000;
+
+/// Hard cap on `get_many`'s url-list length, mirrored in its input schema's `maxItems`.
+const MAX_GET_MANY_URLS: usize = 100;
+
+fn str_arg(args: &Value, key: &str) -> Option<String> {
+    args.get(key)
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn int_arg(args: &Value, key: &str) -> Option<i64> {
+    args.get(key).and_then(|v| v.as_i64())
+}
+
+fn bool_arg(args: &Value, key: &str) -> bool {
+    args.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+fn require_str(args: &Value, key: &str) -> Result<String, EngineError> {
+    str_arg(args, key).ok_or_else(|| EngineError(format!("{key} is required")))
+}
+
+/// Compose a dq-sql arg vector with the program-controlled `flags` first, then a `--`
+/// end-of-options marker, then the user-derived `positionals` — so a positional that
+/// looks like a flag (a query/url/name of `--site`, `-k`, …) is never parsed as one.
+fn argv(flags: Vec<String>, positionals: Vec<String>) -> Vec<String> {
+    let mut a = flags;
+    a.push("--".into());
+    a.extend(positionals);
+    a
+}
+
+/// Truncate to `max` chars (char-aware, matching Python's `body[:max]`) and append
+/// the truncation marker.
+fn truncate(body: &str, max: usize) -> String {
+    let head: String = body.chars().take(max).collect();
+    format!("{head}\n…[truncated to {max} chars]")
+}
+
+fn body_of_first(record: &Value) -> Option<&str> {
+    record
+        .get("results")
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first())
+        .and_then(|r| r.get("body"))
+        .and_then(|b| b.as_str())
+}
+
+/// Resolve each truncated hit's full body inline, so `search(full=true)` needs no
+/// follow-up `get`. One `get` per truncated hit; non-truncated hits already carry
+/// their complete content. With `max_chars`, an over-cap body is marked and the hit
+/// stays `truncated`.
+fn hydrate_full(value: &mut Value, max_chars: Option<i64>) -> Result<(), EngineError> {
+    let Some(hits) = value.get_mut("results").and_then(|v| v.as_array_mut()) else {
+        return Ok(());
+    };
+    for hit in hits.iter_mut() {
+        if !hit.get("truncated").and_then(|v| v.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        let Some(url) = hit.get("url").and_then(|v| v.as_str()).map(str::to_string) else {
+            continue;
+        };
+        let (record, _) = dq::run("get", &argv(vec![], vec![url]))?;
+        let Some(body) = body_of_first(&record) else { continue };
+        let Some(obj) = hit.as_object_mut() else { continue };
+        match max_chars {
+            Some(max) if body.chars().count() as i64 > max => {
+                obj.insert("body".into(), Value::String(truncate(body, max as usize)));
+            }
+            _ => {
+                obj.insert("body".into(), Value::String(body.to_string()));
+                obj.insert("truncated".into(), Value::Bool(false));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn tool_search(args: &Value) -> Result<Value, EngineError> {
+    let query = require_str(args, "query")?;
+    let mut flags: Vec<String> = Vec::new();
+    if let Some(site) = str_arg(args, "site") {
+        flags.extend(["--site".into(), site]);
+    }
+    if let Some(kind) = str_arg(args, "kind") {
+        flags.extend(["--kind".into(), kind]);
+    }
+    if let Some(category) = str_arg(args, "category") {
+        flags.extend(["--category".into(), category]);
+    }
+    flags.extend(["-k".into(), int_arg(args, "limit").unwrap_or(5).to_string()]);
+    let offset = int_arg(args, "offset").unwrap_or(0);
+    if offset > 0 {
+        flags.extend(["--offset".into(), offset.to_string()]);
+    }
+
+    let (mut value, note) = dq::run("search", &argv(flags, vec![query]))?;
+    if bool_arg(args, "full") {
+        hydrate_full(&mut value, int_arg(args, "max_chars"))?;
+    }
+    if let Value::Object(map) = &mut value {
+        map.insert("note".into(), note.map(Value::String).unwrap_or(Value::Null));
+    }
+    Ok(value)
+}
+
+fn tool_refs(args: &Value) -> Result<Value, EngineError> {
+    let name = require_str(args, "name")?;
+    let mut flags: Vec<String> = Vec::new();
+    if let Some(site) = str_arg(args, "site") {
+        flags.extend(["--site".into(), site]);
+    }
+    if bool_arg(args, "context") {
+        flags.push("--context".into());
+    }
+    dq::run_with_note("refs", &argv(flags, vec![name]))
+}
+
+/// def + get-per-def + refs in one call: each definition hydrated with its full
+/// body (the def-lookup `kind` preserved, which `get`'s record drops), plus the
+/// references (capped by `max_refs`; `total_references` always reports the true count).
+fn tool_explore(args: &Value) -> Result<Value, EngineError> {
+    let name = require_str(args, "name")?;
+    let (defs, defs_note) = dq::run("def", &argv(vec![], vec![name.clone()]))?;
+
+    let mut definitions: Vec<Value> = Vec::new();
+    if let Some(hits) = defs.get("results").and_then(|v| v.as_array()) {
+        for hit in hits {
+            let Some(url) = hit.get("url").and_then(|v| v.as_str()).map(str::to_string) else {
+                continue;
+            };
+            let kind = hit.get("kind").cloned().unwrap_or(Value::Null);
+            let (record, _) = dq::run("get", &argv(vec![], vec![url]))?;
+            if let Some(full) = record
+                .get("results")
+                .and_then(|v| v.as_array())
+                .and_then(|a| a.first())
+                .and_then(|r| r.as_object())
+            {
+                let mut obj = full.clone();
+                obj.insert("kind".into(), kind);
+                definitions.push(Value::Object(obj));
+            }
+        }
+    }
+
+    let mut ref_flags: Vec<String> = Vec::new();
+    if let Some(site) = str_arg(args, "site") {
+        ref_flags.extend(["--site".into(), site]);
+    }
+    if bool_arg(args, "context") {
+        ref_flags.push("--context".into());
+    }
+    let (refs, refs_note) = dq::run("refs", &argv(ref_flags, vec![name]))?;
+    let refs_all: Vec<Value> = refs
+        .get("results")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let total = refs_all.len();
+
+    // Absent → default 50; explicit null → all; a number → that cap.
+    let max_refs = if args.get("max_refs").map(Value::is_null).unwrap_or(false) {
+        None
+    } else {
+        Some(int_arg(args, "max_refs").unwrap_or(50).max(0) as usize)
+    };
+    let references: Vec<Value> = match max_refs {
+        Some(cap) => refs_all.into_iter().take(cap).collect(),
+        None => refs_all,
+    };
+
+    Ok(json!({
+        "definitions": definitions,
+        "references": references,
+        "total_references": total,
+        "note": defs_note.or(refs_note),
+    }))
+}
+
+fn tool_get_many(args: &Value) -> Result<Value, EngineError> {
+    let urls = args
+        .get("urls")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| EngineError("urls is required".into()))?;
+    if urls.len() > MAX_GET_MANY_URLS {
+        return Err(EngineError(format!(
+            "too many urls ({}) — at most {MAX_GET_MANY_URLS} per call",
+            urls.len()
+        )));
+    }
+    let max_chars = int_arg(args, "max_chars");
+
+    let mut records: Vec<Value> = Vec::new();
+    let mut note: Option<String> = None;
+    let mut budget = 0usize;
+    for url in urls {
+        let Some(url) = url.as_str() else { continue };
+        let (fetched, fetched_note) = dq::run("get", &argv(vec![], vec![url.to_string()]))?;
+        if note.is_none() {
+            note = fetched_note;
+        }
+        if let Some(rows) = fetched.get("results").and_then(|v| v.as_array()) {
+            for row in rows {
+                let Some(obj) = row.as_object() else { continue };
+                let mut obj = obj.clone();
+                if let Some(max) = max_chars {
+                    if let Some(body) = obj.get("body").and_then(|b| b.as_str()) {
+                        if body.chars().count() as i64 > max {
+                            obj.insert("body".into(), Value::String(truncate(body, max as usize)));
+                        }
+                    }
+                }
+                // Aggregate-size ceiling: even with per-body `max_chars`, a long url list
+                // could compose an unbounded result. Stop once the cumulative body bytes
+                // cross the budget and tell the caller the result was clipped.
+                budget += obj
+                    .get("body")
+                    .and_then(|b| b.as_str())
+                    .map_or(0, |s| s.len());
+                records.push(Value::Object(obj));
+                if budget > MAX_COMPOSED_BYTES {
+                    let n = records.len();
+                    return Ok(json!({
+                        "results": records,
+                        "note": format!("results clipped at {n} record(s): composed body exceeded {MAX_COMPOSED_BYTES} bytes"),
+                    }));
+                }
+            }
+        }
+    }
+    Ok(json!({ "results": records, "note": note }))
+}
+
+fn tool_grep(args: &Value) -> Result<Value, EngineError> {
+    let pattern = require_str(args, "pattern")?;
+    let mut flags: Vec<String> = Vec::new();
+    if let Some(lang) = str_arg(args, "lang") {
+        flags.extend(["--lang".into(), lang]);
+    }
+    if let Some(site) = str_arg(args, "site") {
+        flags.extend(["--site".into(), site]);
+    }
+    dq::run_with_note("grep", &argv(flags, vec![pattern]))
+}
+
+fn tool_ast(args: &Value) -> Result<Value, EngineError> {
+    let query = require_str(args, "query")?;
+    let mut flags: Vec<String> = vec!["--lang".into(), require_str(args, "lang")?];
+    if let Some(site) = str_arg(args, "site") {
+        flags.extend(["--site".into(), site]);
+    }
+    dq::run_with_note("ast", &argv(flags, vec![query]))
+}
+
+fn tool_sources(args: &Value) -> Result<Value, EngineError> {
+    let mut a = Vec::new();
+    if let Some(kind) = str_arg(args, "kind") {
+        a.extend(["--kind".into(), kind]);
+    }
+    dq::run_with_note("sources", &a)
+}
+
+/// Dispatch a `tools/call` to its engine query (or composed sequence).
+pub fn call(name: &str, args: &Value) -> Result<Value, EngineError> {
+    match name {
+        "search" => tool_search(args),
+        "get" => dq::run_with_note("get", &argv(vec![], vec![require_str(args, "url")?])),
+        "def" => dq::run_with_note("def", &argv(vec![], vec![require_str(args, "name")?])),
+        "refs" => tool_refs(args),
+        "explore" => tool_explore(args),
+        "get_many" => tool_get_many(args),
+        "grep" => tool_grep(args),
+        "ast" => tool_ast(args),
+        "manifest" => dq::run_with_note("manifest", &[]),
+        "sources" => tool_sources(args),
+        "schema" => dq::run_with_note("schema", &[]),
+        other => Err(EngineError(format!("unknown tool: {other}"))),
+    }
+}
+
+/// The `tools/list` payload: every tool's name, description, and input schema.
+pub fn definitions() -> Value {
+    let optional_site = || json!({ "type": "string", "description": "Limit to one repo/doc set" });
+    json!([
+        {
+            "name": "search",
+            "description": "Full-text search (BM25) over indexed symbols and docs. kind='code'|'doc' scopes; site filters to one repo/doc set; category filters docs by llms.txt section. limit/offset paginate (offset skips leading matches); `total` reports the full match count regardless of limit/offset. Pass full=true to get each truncated hit's complete `body` inline (no follow-up `get`); otherwise, if a hit's `truncated` is true, call `get` with its url. With full=true, max_chars caps each fetched body (capped hits keep truncated=true).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "minLength": 1, "description": "Full-text query" },
+                    "site": optional_site(),
+                    "kind": { "type": "string", "enum": ["code", "doc"], "description": "Scope to code symbols or doc records" },
+                    "category": { "type": "string", "description": "llms.txt section grouping (docs only)" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 5, "description": "Max results" },
+                    "offset": { "type": "integer", "minimum": 0, "default": 0, "description": "Leading matches to skip (page start)" },
+                    "full": { "type": "boolean", "default": false, "description": "Resolve each truncated hit's full body inline (one extra engine call per truncated hit)" },
+                    "max_chars": { "type": "integer", "minimum": 1, "description": "With full=true, cap each hydrated body to this many chars" }
+                },
+                "required": ["query"]
+            }
+        },
+        {
+            "name": "get",
+            "description": "Fetch the complete body of a record by its exact url (from a search hit).",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "url": { "type": "string", "minLength": 1, "description": "Resolvable record URL / file#Lstart-Lend handle" } },
+                "required": ["url"]
+            }
+        },
+        {
+            "name": "def",
+            "description": "Go to a symbol's definition(s) by exact name.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "name": { "type": "string", "minLength": 1, "description": "Exact symbol name" } },
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "refs",
+            "description": "Find references/callers of a symbol by exact name; site scopes to one repo. context=true reads each call-site's source line into `text` (one file read per referenced file).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "minLength": 1, "description": "Exact symbol name" },
+                    "site": optional_site(),
+                    "context": { "type": "boolean", "default": false, "description": "Read each call-site's source line into `text`" }
+                },
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "explore",
+            "description": "Trace a symbol in one call: its definition(s) with full body (kind preserved) plus references — what def + get-per-def + refs would give. site scopes the reference search. max_refs caps returned references (total_references always reports the true count); null = all. context=true reads each reference's call-site source line into `text`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "minLength": 1, "description": "Exact symbol name" },
+                    "site": optional_site(),
+                    "max_refs": { "type": ["integer", "null"], "minimum": 0, "default": 50, "description": "Cap on returned references; null = all" },
+                    "context": { "type": "boolean", "default": false, "description": "Read each reference's call-site source line into `text`" }
+                },
+                "required": ["name"]
+            }
+        },
+        {
+            "name": "get_many",
+            "description": "Fetch the complete bodies of several records by url in one call; returns one results envelope with every fetched record. max_chars caps each body (longer bodies truncated with a marker); omit for no cap.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "urls": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 100, "description": "Record urls to fetch full bodies for" },
+                    "max_chars": { "type": "integer", "minimum": 1, "description": "Cap each body to this many chars" }
+                },
+                "required": ["urls"]
+            }
+        },
+        {
+            "name": "grep",
+            "description": "Regex search over raw source files; lang and site narrow the scope.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "pattern": { "type": "string", "minLength": 1, "description": "Regex pattern (raw source search)" },
+                    "lang": { "type": "string", "description": "Language filter (rust|python|typescript|go|…)" },
+                    "site": optional_site()
+                },
+                "required": ["pattern"]
+            }
+        },
+        {
+            "name": "ast",
+            "description": "Tree-sitter structural search over raw source. lang is required (python|rust|typescript|go).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "minLength": 1, "description": "Tree-sitter structural query" },
+                    "lang": { "type": "string", "description": "Language (python|rust|typescript|go)" },
+                    "site": optional_site()
+                },
+                "required": ["query", "lang"]
+            }
+        },
+        {
+            "name": "manifest",
+            "description": "List indexed code repos with their symbol counts.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "sources",
+            "description": "List indexed sources. kind='doc' lists doc sets, 'code' lists repos; omit for all.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "kind": { "type": "string", "enum": ["code", "doc"], "description": "Filter to doc sets or code repos" } }
+            }
+        },
+        {
+            "name": "schema",
+            "description": "Inspect the dq store: tables, views, and their columns.",
+            "inputSchema": { "type": "object", "properties": {} }
+        }
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncate_marks_and_caps_by_chars() {
+        let out = truncate("abcdef", 3);
+        assert!(out.starts_with("abc"));
+        assert!(out.contains("truncated to 3 chars"));
+    }
+
+    #[test]
+    fn definitions_expose_all_eleven_tools_with_schemas() {
+        let defs = definitions();
+        let tools = defs.as_array().expect("definitions is an array");
+        assert_eq!(tools.len(), 11);
+        for tool in tools {
+            assert!(tool.get("name").and_then(Value::as_str).is_some());
+            assert!(tool.get("description").and_then(Value::as_str).is_some());
+            assert_eq!(tool["inputSchema"]["type"], "object");
+        }
+    }
+
+    #[test]
+    fn unknown_tool_is_an_error() {
+        assert!(call("nope", &json!({})).is_err());
+    }
+
+    #[test]
+    fn required_arg_missing_is_an_error() {
+        // `get` needs a url; absent → error before any engine call.
+        assert!(call("get", &json!({})).is_err());
+    }
+}

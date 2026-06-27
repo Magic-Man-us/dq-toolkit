@@ -1,0 +1,680 @@
+use dq_sql::{cache_root, db, db_path, index, query};
+use std::path::PathBuf;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        usage();
+        std::process::exit(1);
+    }
+    // `--json` is honored only before a `--`; a `--json` that arrives as a positional
+    // value (after the end-of-options marker) must not flip the output mode.
+    let opts_end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let json = args[..opts_end].iter().any(|a| a == "--json");
+
+    match args[0].as_str() {
+        "index" => cmd_index(&args[1..]),
+        "rebuild" => cmd_rebuild(&args[1..]),
+        "def" => cmd_def(&args[1..], json),
+        "refs" => cmd_refs(&args[1..], json),
+        "search" => cmd_search(&args[1..], json),
+        "get" => cmd_get(&args[1..], json),
+        "grep" => cmd_grep(&args[1..], json),
+        "ast" => cmd_ast(&args[1..], json),
+        "export" => cmd_export(&args[1..]),
+        "import" => cmd_import(args.get(1).map(|s| s.as_str())),
+        "schema" => cmd_schema(json),
+        "manifest" | "info" => cmd_manifest(json),
+        "sources" => cmd_sources(json, &args[1..]),
+        "help" | "-h" | "--help" => usage(),
+        other => {
+            eprintln!("dq-sql: unknown command '{other}'");
+            usage();
+            std::process::exit(1);
+        }
+    }
+}
+
+fn open_db() -> rusqlite::Connection {
+    db::open(&db_path()).unwrap_or_else(|e| {
+        eprintln!("dq-sql: cannot open {}: {e}", db_path().display());
+        std::process::exit(1);
+    })
+}
+
+fn query_or_exit<T>(r: rusqlite::Result<T>, ctx: &str) -> T {
+    r.unwrap_or_else(|e| {
+        eprintln!("dq-sql {ctx}: {e}");
+        std::process::exit(1);
+    })
+}
+
+fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    // Flags are only recognized before a literal `--`; everything after it is a
+    // positional value (so a `--`-prefixed query/url can't be read as a flag).
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    args[..end]
+        .iter()
+        .position(|a| a == name)
+        .filter(|i| i + 1 < end)
+        .and_then(|i| args.get(i + 1))
+        .map(|s| s.as_str())
+}
+
+fn cmd_index(args: &[String]) {
+    let mut conn = open_db();
+    if let Some(dir) = flag(args, "--repo") {
+        match index::index_one(&mut conn, &PathBuf::from(dir)) {
+            Ok((repo, n)) => eprintln!("dq-sql index: {repo} — {n} symbols"),
+            Err(e) => {
+                eprintln!("dq-sql index --repo failed: {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    let root = flag(args, "--root")
+        .map(PathBuf::from)
+        .unwrap_or_else(cache_root);
+    match index::index_all(&mut conn, &root) {
+        Ok(s) => eprintln!(
+            "dq-sql index: {} indexed, {} unchanged, {} removed",
+            s.indexed, s.skipped, s.removed
+        ),
+        Err(e) => {
+            eprintln!("dq-sql index failed: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn cmd_rebuild(args: &[String]) {
+    let mut conn = open_db();
+    let stats = query_or_exit(index::index_all(&mut conn, &cache_root()), "rebuild(code)");
+    let root = dq_sql::docs::docs_root(flag(args, "--docs-root"));
+    match dq_sql::docs::load_docsets(&mut conn, &root) {
+        Ok(n) => eprintln!(
+            "rebuild: {} repos indexed, {} unchanged; {} doc records from {}",
+            stats.indexed,
+            stats.skipped,
+            n,
+            root.display()
+        ),
+        Err(e) => {
+            eprintln!(
+                "rebuild: code indexed ({} repos) but docs failed: {e}",
+                stats.indexed
+            );
+            eprintln!("  (set --docs-root <dq-toolkit checkout> or $DQ_DOCS_ROOT)");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn print_table(headers: &[&str], rows: &[Vec<String>]) {
+    let mut widths: Vec<usize> = headers.iter().map(|h| h.chars().count()).collect();
+    for row in rows {
+        for (i, cell) in row.iter().enumerate() {
+            if i < widths.len() {
+                let w = cell.chars().count();
+                if w > widths[i] {
+                    widths[i] = w;
+                }
+            }
+        }
+    }
+    let render = |cells: &[String]| -> String {
+        cells
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let w = widths.get(i).copied().unwrap_or(0);
+                let pad = w.saturating_sub(c.chars().count());
+                format!("{c}{}", " ".repeat(pad))
+            })
+            .collect::<Vec<_>>()
+            .join("  ")
+    };
+    let header_cells: Vec<String> = headers.iter().map(|h| (*h).to_string()).collect();
+    println!("{}", render(&header_cells));
+    println!(
+        "{}",
+        widths
+            .iter()
+            .map(|w| "-".repeat(*w))
+            .collect::<Vec<_>>()
+            .join("  ")
+    );
+    for row in rows {
+        println!("{}", render(row));
+    }
+}
+
+fn output(
+    json: bool,
+    headers: &[&str],
+    json_rows: &[serde_json::Value],
+    table_rows: &[Vec<String>],
+) {
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&serde_json::json!({"results": json_rows})).unwrap_or_default()
+        );
+    } else {
+        print_table(headers, table_rows);
+    }
+}
+
+fn cmd_def(args: &[String], json: bool) {
+    let name = positional_args(args).into_iter().next().map(str::to_string);
+    let name = match name {
+        Some(n) => n,
+        None => {
+            eprintln!("usage: dq-sql def <name>");
+            std::process::exit(1);
+        }
+    };
+    let conn = open_db();
+    let rows = query_or_exit(query::def(&conn, &name), "def");
+    let json_rows: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|d| {
+            serde_json::json!({
+                "name": name, "repo": d.repo, "path": d.path, "lang": d.lang,
+                "url": format!("{}#L{}-L{}", d.path, d.line, d.end_line), "kind": d.kind,
+            })
+        })
+        .collect();
+    let table_rows: Vec<Vec<String>> = rows
+        .iter()
+        .map(|d| {
+            vec![
+                d.repo.clone(),
+                d.path.clone(),
+                d.lang.clone(),
+                d.kind.clone(),
+                format!("{}-{}", d.line, d.end_line),
+            ]
+        })
+        .collect();
+    output(
+        json,
+        &["repo", "path", "lang", "kind", "lines"],
+        &json_rows,
+        &table_rows,
+    );
+    let repos: Vec<String> = rows.iter().map(|d| d.repo.clone()).collect();
+    if let Some(note) = query::freshness_note(&conn, &repos) {
+        eprintln!("{note}");
+    }
+}
+
+fn cmd_refs(args: &[String], json: bool) {
+    let name = positional_args(args).into_iter().next().map(str::to_string);
+    let name = match name {
+        Some(n) => n,
+        None => {
+            eprintln!("usage: dq-sql refs <name> [--site r]");
+            std::process::exit(1);
+        }
+    };
+    let context = args.iter().any(|a| a == "--context");
+    let conn = open_db();
+    let rows = query_or_exit(
+        query::refs(&conn, &name, flag(args, "--site"), context),
+        "refs",
+    );
+    let json_rows: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|r| {
+            let mut obj = serde_json::json!({
+                "name": name, "repo": r.repo, "path": r.path, "line": r.line, "col": r.col,
+            });
+            if let Some(text) = &r.text {
+                obj["text"] = serde_json::Value::String(text.clone());
+            }
+            obj
+        })
+        .collect();
+    let table_rows: Vec<Vec<String>> = rows
+        .iter()
+        .map(|r| {
+            vec![
+                r.repo.clone(),
+                r.path.clone(),
+                r.line.to_string(),
+                r.col.to_string(),
+                r.text.clone().unwrap_or_default(),
+            ]
+        })
+        .collect();
+    output(
+        json,
+        &["repo", "path", "line", "col", "text"],
+        &json_rows,
+        &table_rows,
+    );
+    let repos: Vec<String> = rows.iter().map(|r| r.repo.clone()).collect();
+    if let Some(note) = query::freshness_note(&conn, &repos) {
+        eprintln!("{note}");
+    }
+}
+
+fn cmd_search(args: &[String], json: bool) {
+    let query_str = positional_args(args).join(" ");
+    if query_str.is_empty() {
+        eprintln!("usage: dq-sql search <query> [--site r] [-k n] [--offset n]");
+        std::process::exit(1);
+    }
+    let limit = flag(args, "-k")
+        .or_else(|| flag(args, "--limit"))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(5);
+    let offset = flag(args, "--offset")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let conn = open_db();
+    let (hits, total) = query_or_exit(
+        query::search(
+            &conn,
+            &query_str,
+            flag(args, "--site"),
+            flag(args, "--kind"),
+            flag(args, "--category"),
+            limit,
+            offset,
+        ),
+        "search",
+    );
+    let json_rows: Vec<serde_json::Value> = hits.iter().map(|h| serde_json::json!({
+        "repo": h.repo, "path": h.path, "lang": h.lang, "signature": h.signature, "url": h.url,
+        "snippet": h.snippet, "truncated": h.truncated, "retrieve": h.retrieve,
+    })).collect();
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string(&serde_json::json!({"results": json_rows, "total": total}))
+                .unwrap_or_default()
+        );
+    } else {
+        let table_rows: Vec<Vec<String>> = hits
+            .iter()
+            .map(|h| {
+                vec![
+                    h.repo.clone(),
+                    h.path.clone(),
+                    h.lang.clone(),
+                    h.signature.clone(),
+                    h.snippet.clone(),
+                ]
+            })
+            .collect();
+        print_table(
+            &["repo", "path", "lang", "signature", "snippet"],
+            &table_rows,
+        );
+    }
+    let repos: Vec<String> = hits.iter().map(|h| h.repo.clone()).collect();
+    if let Some(note) = query::freshness_note(&conn, &repos) {
+        eprintln!("{note}");
+    }
+}
+
+fn cmd_get(args: &[String], json: bool) {
+    let url = positional_args(args)
+        .into_iter()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    if url.is_empty() {
+        eprintln!("usage: dq-sql get <url>");
+        std::process::exit(1);
+    }
+    let conn = open_db();
+    let recs = query_or_exit(query::get(&conn, &url), "get");
+    let json_rows: Vec<serde_json::Value> = recs
+        .iter()
+        .map(|r| {
+            serde_json::json!({
+                "repo": r.repo, "path": r.path, "lang": r.lang,
+                "signature": r.signature, "url": r.url, "body": r.body,
+            })
+        })
+        .collect();
+    let table_rows: Vec<Vec<String>> = recs
+        .iter()
+        .map(|r| vec![r.repo.clone(), r.path.clone(), r.body.clone()])
+        .collect();
+    output(json, &["repo", "path", "body"], &json_rows, &table_rows);
+}
+
+// helper: is this token the VALUE of a preceding flag (so it's not part of the query)
+/// The positional (non-flag) tokens. Known value-flags are consumed with their value
+/// and boolean flags dropped, all by index — so a query/pattern token that starts with
+/// `-` (e.g. `->`) is kept, and a query word that happens to equal a flag's value isn't
+/// mistaken for that value. Unknown `-`-prefixed tokens are treated as positional.
+fn positional_args(args: &[String]) -> Vec<&str> {
+    const VALUE_FLAGS: &[&str] = &[
+        "--site", "-k", "--limit", "--lang", "--kind", "--category", "--offset",
+    ];
+    const BOOL_FLAGS: &[&str] = &["--json", "--context"];
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--" {
+            // Everything past the end-of-options marker is positional, verbatim.
+            out.extend(args[i + 1..].iter().map(String::as_str));
+            break;
+        } else if VALUE_FLAGS.contains(&a) {
+            i += 2;
+        } else if BOOL_FLAGS.contains(&a) {
+            i += 1;
+        } else {
+            out.push(a);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn cmd_grep(args: &[String], json: bool) {
+    let pat = positional_args(args).into_iter().next().map(str::to_string);
+    let pat = match pat {
+        Some(p) => p,
+        None => {
+            eprintln!("usage: dq-sql grep <regex> [--lang L] [--site r] [-k n]");
+            std::process::exit(1);
+        }
+    };
+    let limit = flag(args, "-k")
+        .or_else(|| flag(args, "--limit"))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(50);
+    let conn = open_db();
+    let roots = query_or_exit(query::repo_roots(&conn), "grep");
+    match dq_scan::rawsearch::grep(
+        &roots,
+        &pat,
+        flag(args, "--lang"),
+        flag(args, "--site"),
+        limit,
+    ) {
+        Ok(hits) => emit_hits(json, &hits),
+        Err(e) => {
+            eprintln!("dq-sql: invalid regex: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn cmd_ast(args: &[String], json: bool) {
+    let pat = positional_args(args).into_iter().next().map(str::to_string);
+    let pat = match pat {
+        Some(p) => p,
+        None => {
+            eprintln!("usage: dq-sql ast <ts-query> --lang L [--site r]");
+            std::process::exit(1);
+        }
+    };
+    let lang = match flag(args, "--lang") {
+        Some(l) => l,
+        None => {
+            eprintln!("dq-sql ast requires --lang");
+            std::process::exit(1);
+        }
+    };
+    let limit = flag(args, "-k")
+        .or_else(|| flag(args, "--limit"))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(50);
+    let conn = open_db();
+    let roots = query_or_exit(query::repo_roots(&conn), "ast");
+    match dq_scan::rawsearch::ast(&roots, &pat, lang, flag(args, "--site"), limit) {
+        Ok(hits) => emit_hits(json, &hits),
+        Err(e) => {
+            eprintln!("dq-sql: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn emit_hits(json: bool, hits: &[dq_scan::rawsearch::Hit]) {
+    let json_rows: Vec<serde_json::Value> = hits
+        .iter()
+        .map(|h| {
+            serde_json::json!({
+                "repo": h.repo, "path": h.path, "line": h.line, "col": h.col, "text": h.text,
+            })
+        })
+        .collect();
+    let table_rows: Vec<Vec<String>> = hits
+        .iter()
+        .map(|h| {
+            vec![
+                h.repo.clone(),
+                h.path.clone(),
+                h.line.to_string(),
+                h.col.to_string(),
+                h.text.clone(),
+            ]
+        })
+        .collect();
+    output(
+        json,
+        &["repo", "path", "line", "col", "text"],
+        &json_rows,
+        &table_rows,
+    );
+}
+
+fn cmd_manifest(json: bool) {
+    let conn = open_db();
+    let rows = query_or_exit(query::manifest(&conn), "manifest");
+    let json_rows: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|r| {
+            serde_json::json!({
+                "repo": r.repo, "symbols": r.symbol_count,
+            })
+        })
+        .collect();
+    let table_rows: Vec<Vec<String>> = rows
+        .iter()
+        .map(|r| vec![r.repo.clone(), r.symbol_count.to_string()])
+        .collect();
+    output(json, &["repo", "symbols"], &json_rows, &table_rows);
+}
+
+/// One compact line: total repos/symbols + the largest `top` repos with counts.
+/// Designed for skill `!`-injection — minimal context, the `--site` orientation an
+/// agent needs, with a pointer to `manifest` for the full list.
+fn summarize_sources(rows: &[(String, i64)], top: usize) -> String {
+    if rows.is_empty() {
+        return "0 repos indexed — run `dq-scan refresh && dq-sql index`".to_string();
+    }
+    let n = rows.len();
+    let total: i64 = rows.iter().map(|(_, c)| *c).sum();
+    let shown: Vec<String> = rows
+        .iter()
+        .take(top)
+        .map(|(name, c)| format!("{name}({c})"))
+        .collect();
+    let more = if n > top {
+        format!(" (+{} more — `dq-sql manifest --json` for all)", n - top)
+    } else {
+        String::new()
+    };
+    format!("{n} repos · {total} symbols · {}{more}", shown.join(" "))
+}
+
+fn cmd_sources(json: bool, args: &[String]) {
+    let conn = open_db();
+    if let Some(kind) = flag(args, "--kind") {
+        let rows = query_or_exit(query::sources(&conn, Some(kind)), "sources");
+        let json_rows: Vec<serde_json::Value> = rows
+            .iter()
+            .map(|r| serde_json::json!({"repo": r.repo, "symbols": r.symbol_count}))
+            .collect();
+        let table_rows: Vec<Vec<String>> = rows
+            .iter()
+            .map(|r| vec![r.repo.clone(), r.symbol_count.to_string()])
+            .collect();
+        output(json, &["repo", "symbols"], &json_rows, &table_rows);
+        return;
+    }
+    let rows = query_or_exit(query::manifest(&conn), "sources"); // code repos, sorted desc
+    if json {
+        let json_rows: Vec<serde_json::Value> = rows
+            .iter()
+            .map(|r| serde_json::json!({"repo": r.repo, "symbols": r.symbol_count}))
+            .collect();
+        println!(
+            "{}",
+            serde_json::to_string(&serde_json::json!({ "results": json_rows })).unwrap()
+        );
+        return;
+    }
+    let pairs: Vec<(String, i64)> = rows.into_iter().map(|r| (r.repo, r.symbol_count)).collect();
+    println!("{}", summarize_sources(&pairs, 12));
+}
+
+fn cmd_export(args: &[String]) {
+    let conn = open_db();
+    let result = match flag(args, "--out") {
+        Some(path) => match std::fs::File::create(path) {
+            Ok(f) => dq_sql::io::export(&conn, std::io::BufWriter::new(f)),
+            Err(e) => {
+                eprintln!("dq-sql export: cannot create {path}: {e}");
+                std::process::exit(1);
+            }
+        },
+        None => {
+            let stdout = std::io::stdout();
+            dq_sql::io::export(&conn, stdout.lock())
+        }
+    };
+    match result {
+        Ok(n) => eprintln!("dq-sql export: {n} records"),
+        Err(e) => {
+            eprintln!("dq-sql export failed: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn cmd_import(path: Option<&str>) {
+    let path = match path {
+        Some(p) if !p.starts_with("--") => p,
+        _ => {
+            eprintln!("usage: dq-sql import <file>");
+            std::process::exit(1);
+        }
+    };
+    let file = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("dq-sql import: cannot open {path}: {e}");
+            std::process::exit(1);
+        }
+    };
+    let mut conn = open_db();
+    match dq_sql::io::import(&mut conn, std::io::BufReader::new(file)) {
+        Ok(s) => eprintln!(
+            "dq-sql import: {} repos, {} symbols, {} defs, {} refs",
+            s.repos, s.symbols, s.defs, s.refs
+        ),
+        Err(e) => {
+            eprintln!("dq-sql import failed: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn cmd_schema(json: bool) {
+    let conn = open_db();
+    let objs = query_or_exit(query::schema(&conn), "schema");
+    let json_rows: Vec<serde_json::Value> = objs
+        .iter()
+        .map(|o| serde_json::json!({"type": o.kind, "name": o.name, "columns": o.columns}))
+        .collect();
+    let table_rows: Vec<Vec<String>> = objs
+        .iter()
+        .map(|o| vec![o.kind.clone(), o.name.clone(), o.columns.join(", ")])
+        .collect();
+    output(json, &["type", "name", "columns"], &json_rows, &table_rows);
+}
+
+fn usage() {
+    eprintln!("dq-sql — SQLite-backed code + docs index (reads ~/.local/share/dq/code.db)");
+    eprintln!();
+    eprintln!("  dq-sql index [--root <dir>] [--repo <dir>]  Index the clone cache (default), or one working-tree repo (--repo, always rescans)");
+    eprintln!(
+        "  dq-sql rebuild [--docs-root <dir>]  Repopulate code (clones) AND docs (data/*.jsonl)"
+    );
+    eprintln!("  dq-sql search <q> [--site r] [--kind code|doc] [-k n] [--offset n] [--json]");
+    eprintln!("  dq-sql def <name> [--json]");
+    eprintln!("  dq-sql refs <name> [--site r] [--context] [--json]");
+    eprintln!("  dq-sql grep <regex> [--lang L] [--site r] [-k n] [--json]");
+    eprintln!("  dq-sql ast <ts-query> --lang L [--site r] [-k n] [--json]");
+    eprintln!("  dq-sql manifest [--json]");
+    eprintln!("  dq-sql sources [--kind doc|code] [--json]  Registry summary: compact code one-liner (default), or rows filtered by kind");
+    eprintln!("  dq-sql export [--out <file>]   Dump the DB to type-tagged JSONL (default stdout)");
+    eprintln!(
+        "  dq-sql import <file>           Load type-tagged JSONL into the DB (transactional)"
+    );
+    eprintln!("  dq-sql schema [--json]         List tables, views, and their columns");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{flag, positional_args, summarize_sources};
+
+    fn args(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn positional_args_keeps_dash_tokens_and_query_equal_to_a_flag_value() {
+        // A query token starting with `-` is kept (not mistaken for a flag).
+        let a = args(&["->", "Trait", "--site", "rust", "-k", "5"]);
+        assert_eq!(positional_args(&a), vec!["->", "Trait"]);
+        // A query word equal to a flag's value is not swallowed as that value.
+        let a = args(&["--site", "foo", "foo"]);
+        assert_eq!(positional_args(&a), vec!["foo"]);
+        // Boolean flags drop without eating the next token.
+        let a = args(&["name", "--context", "--json"]);
+        assert_eq!(positional_args(&a), vec!["name"]);
+    }
+
+    #[test]
+    fn end_of_options_marker_makes_following_tokens_positional() {
+        // After `--`, a token that matches a flag name is a positional value, and
+        // `flag()` no longer resolves a flag that appears past the marker.
+        let a = args(&["--site", "rust", "--", "--site", "-k"]);
+        assert_eq!(positional_args(&a), vec!["--site", "-k"]);
+        assert_eq!(flag(&a, "--site"), Some("rust"));
+        // A query equal to a flag value, placed after `--`, is not swallowed.
+        let a = args(&["--", "--kind"]);
+        assert_eq!(positional_args(&a), vec!["--kind"]);
+        assert_eq!(flag(&a, "--kind"), None);
+    }
+
+    #[test]
+    fn summary_caps_at_top_and_reports_overflow() {
+        let rows: Vec<(String, i64)> = (0..20)
+            .map(|i| (format!("repo{i}"), 100 - i as i64))
+            .collect();
+        let s = summarize_sources(&rows, 12);
+        assert!(s.starts_with("20 repos · "), "got: {s}");
+        assert!(s.contains("repo0(100)"), "largest repo shown: {s}");
+        assert!(s.contains("(+8 more"), "overflow reported: {s}");
+        assert!(!s.contains("repo12("), "must cap at top 12: {s}");
+    }
+
+    #[test]
+    fn summary_handles_empty() {
+        assert!(summarize_sources(&[], 12).contains("dq-scan refresh"));
+    }
+}

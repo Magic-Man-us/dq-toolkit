@@ -1,0 +1,13 @@
+[package]
+name = "dq-engine"
+version = "0.1.0"
+publish = false
+license = "MIT"
+edition.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+rmp-serde = { workspace = true }
+regex = { workspace = true }
+toml = { workspace = true }

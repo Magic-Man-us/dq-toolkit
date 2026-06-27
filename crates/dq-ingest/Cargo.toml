@@ -1,0 +1,18 @@
+[package]
+name = "dq-ingest"
+version = "0.1.0"
+publish = false
+license = "MIT"
+edition.workspace = true
+
+[[bin]]
+name = "dq-ingest"
+path = "src/main.rs"
+
+[dependencies]
+dq-engine = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+regex = { workspace = true }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+toml = { workspace = true }

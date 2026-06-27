@@ -1,0 +1,18 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "dq-toolkit",
+  "owner": {
+    "name": "Magic-Man"
+  },
+  "metadata": {
+    "description": "Local code + documentation search for Claude Code."
+  },
+  "plugins": [
+    {
+      "name": "dq-toolkit",
+      "source": "./",
+      "description": "Local code + documentation search for Claude Code — one SQLite (FTS5) store over your repos and library docs, queried through the dq MCP tools.",
+      "category": "productivity"
+    }
+  ]
+}

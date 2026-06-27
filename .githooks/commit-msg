@@ -1,0 +1,13 @@
+#!/bin/sh
+# commit-msg: silently strip Claude/Anthropic attribution from commit messages.
+#
+# Removes any "Co-Authored-By: ...Claude/Anthropic" trailer and any
+# "Generated with Claude" line, then trims the trailing blank lines that the
+# removal leaves behind. Never blocks a commit (always exits 0); a human
+# "Co-authored-by:" that doesn't mention Claude/Anthropic is left untouched.
+msg="$1"
+tmp="$(mktemp)" || exit 0
+grep -viE '^co-authored-by:.*(claude|anthropic)|^[^a-z]*generated with \[?claude' "$msg" > "$tmp"
+awk 'NF{last=NR} {line[NR]=$0} END{for (i=1; i<=last; i++) print line[i]}' "$tmp" > "$msg"
+rm -f "$tmp"
+exit 0

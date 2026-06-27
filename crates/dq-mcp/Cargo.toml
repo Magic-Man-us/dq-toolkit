@@ -1,0 +1,14 @@
+[package]
+name = "dq-mcp"
+version = "0.1.0"
+publish = false
+license = "MIT"
+edition = { workspace = true }
+
+[[bin]]
+name = "dq-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }

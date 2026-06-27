@@ -1,0 +1,152 @@
+{
+  "about": "Labeled retrieval eval for dq search. Each query is phrased as user intent; `relevant` lists doc PAGE-prefixes (anchor-independent, often a whole topic section) that genuinely answer it, judged by topic \u2014 NOT by what any ranker returned. A hit counts when its url (minus #anchor) starts with a relevant prefix. Run scripts/search-eval.py to score R@1/R@5/R@10/MRR. Re-run unchanged before/after a retrieval change (e.g. Phase 3 vectors) to measure the delta.",
+  "version": 1,
+  "k": 10,
+  "queries": [
+    {
+      "q": "stop the model before it runs a shell command",
+      "site": "claude-code",
+      "relevant": [
+        "https://code.claude.com/docs/en/permissions",
+        "https://code.claude.com/docs/en/agent-sdk/permissions",
+        "https://code.claude.com/docs/en/hooks",
+        "https://code.claude.com/docs/en/hooks-guide",
+        "https://code.claude.com/docs/en/agent-sdk/hooks"
+      ]
+    },
+    {
+      "q": "run a command automatically after each edit",
+      "site": "claude-code",
+      "relevant": [
+        "https://code.claude.com/docs/en/hooks-guide",
+        "https://code.claude.com/docs/en/hooks",
+        "https://code.claude.com/docs/en/agent-sdk/hooks"
+      ]
+    },
+    {
+      "q": "let claude remember project facts across sessions",
+      "site": "claude-code",
+      "relevant": [
+        "https://code.claude.com/docs/en/memory"
+      ]
+    },
+    {
+      "q": "connect an external tool server",
+      "site": "claude-code",
+      "relevant": [
+        "https://code.claude.com/docs/en/mcp"
+      ]
+    },
+    {
+      "q": "only allow claude to touch certain folders",
+      "site": "claude-code",
+      "relevant": [
+        "https://code.claude.com/docs/en/permissions",
+        "https://code.claude.com/docs/en/agent-sdk/permissions",
+        "https://code.claude.com/docs/en/settings"
+      ]
+    },
+    {
+      "q": "make my own slash command",
+      "site": "claude-code",
+      "relevant": [
+        "https://code.claude.com/docs/en/agent-sdk/slash-commands"
+      ]
+    },
+    {
+      "q": "delegate work to a separate specialized agent",
+      "site": "claude-code",
+      "relevant": [
+        "https://code.claude.com/docs/en/sub-agents",
+        "https://code.claude.com/docs/en/agent-sdk/subagents"
+      ]
+    },
+    {
+      "q": "show custom info in the prompt line",
+      "site": "claude-code",
+      "relevant": [
+        "https://code.claude.com/docs/en/statusline"
+      ]
+    },
+    {
+      "q": "review a change before applying it",
+      "site": "claude-code",
+      "relevant": [
+        "https://code.claude.com/docs/en/permission-modes"
+      ]
+    },
+    {
+      "q": "resume a previous conversation",
+      "site": "claude-code",
+      "relevant": [
+        "https://code.claude.com/docs/en/agent-sdk/sessions",
+        "https://code.claude.com/docs/en/common-workflows"
+      ]
+    },
+    {
+      "q": "trim old turns so context doesn't overflow",
+      "site": "strands",
+      "relevant": [
+        "https://strandsagents.com/docs/api/python/strands.agent.conversation_manager.sliding_window_conversation_manager/index",
+        "https://strandsagents.com/docs/api/typescript/SlidingWindowConversationManager/index",
+        "https://strandsagents.com/docs/user-guide/concepts/agents/conversation-management/index"
+      ]
+    },
+    {
+      "q": "define a function the agent can call",
+      "site": "strands",
+      "relevant": [
+        "https://strandsagents.com/docs/api/python/strands.tools.decorator/index",
+        "https://strandsagents.com/docs/user-guide/concepts/tools/index",
+        "https://strandsagents.com/docs/user-guide/quickstart/python/index"
+      ]
+    },
+    {
+      "q": "pause and get human approval mid-run",
+      "site": "strands",
+      "relevant": [
+        "https://strandsagents.com/docs/user-guide/concepts/plugins/steering/index",
+        "https://strandsagents.com/docs/api/python/strands.vended_plugins.steering"
+      ]
+    },
+    {
+      "q": "hook into the agent lifecycle events",
+      "site": "strands",
+      "relevant": [
+        "https://strandsagents.com/docs/api/python/strands.hooks",
+        "https://strandsagents.com/docs/user-guide/concepts/agents/hooks/index"
+      ]
+    },
+    {
+      "q": "persist agent state to disk",
+      "site": "strands",
+      "relevant": [
+        "https://strandsagents.com/docs/user-guide/concepts/agents/state/index",
+        "https://strandsagents.com/docs/user-guide/concepts/agents/snapshots/index",
+        "https://strandsagents.com/docs/user-guide/concepts/agents/session-management/index"
+      ]
+    },
+    {
+      "q": "get structured typed output back",
+      "site": "strands",
+      "relevant": [
+        "https://strandsagents.com/docs/api/python/strands.tools.structured_output",
+        "https://strandsagents.com/docs/user-guide/concepts/agents/structured-output/index"
+      ]
+    },
+    {
+      "q": "coordinate several agents together",
+      "site": "strands",
+      "relevant": [
+        "https://strandsagents.com/docs/user-guide/concepts/multi-agent"
+      ]
+    },
+    {
+      "q": "pick which LLM provider to use",
+      "site": "strands",
+      "relevant": [
+        "https://strandsagents.com/docs/user-guide/concepts/model-providers"
+      ]
+    }
+  ]
+}

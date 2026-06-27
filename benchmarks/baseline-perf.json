@@ -1,0 +1,92 @@
+{
+  "captured_utc": "2026-06-08T17:49:46Z",
+  "git_rev": "ddce151",
+  "origin_main_rev": "560186b",
+  "host": {
+    "cores": 32,
+    "code_db_bytes": 442216448
+  },
+  "index": {
+    "symbols": 88430,
+    "repos": 107,
+    "doc_records": 30673,
+    "code_records": 57757
+  },
+  "latency": {
+    "iters": 2000,
+    "results": [
+      {
+        "query": "code_fts",
+        "p50_ms": 4.857,
+        "p95_ms": 5.664,
+        "budget_ms": 15.0,
+        "rows": 10,
+        "ok": true
+      },
+      {
+        "query": "doc_fts",
+        "p50_ms": 6.265,
+        "p95_ms": 7.013,
+        "budget_ms": 15.0,
+        "rows": 10,
+        "ok": true
+      },
+      {
+        "query": "faceted",
+        "p50_ms": 1.901,
+        "p95_ms": 2.206,
+        "budget_ms": 15.0,
+        "rows": 10,
+        "ok": true
+      },
+      {
+        "query": "def",
+        "p50_ms": 0.002,
+        "p95_ms": 0.002,
+        "budget_ms": 5.0,
+        "rows": 1,
+        "ok": true
+      },
+      {
+        "query": "refs",
+        "p50_ms": 0.056,
+        "p95_ms": 0.059,
+        "budget_ms": 5.0,
+        "rows": 121,
+        "ok": true
+      },
+      {
+        "query": "edges_inherits",
+        "p50_ms": 0.787,
+        "p95_ms": 0.81,
+        "budget_ms": 10.0,
+        "rows": 1507,
+        "ok": true
+      },
+      {
+        "query": "edges_contains",
+        "p50_ms": 1.005,
+        "p95_ms": 1.04,
+        "budget_ms": 10.0,
+        "rows": 50,
+        "ok": true
+      },
+      {
+        "query": "outline",
+        "p50_ms": 0.9,
+        "p95_ms": 0.949,
+        "budget_ms": 10.0,
+        "rows": 100,
+        "ok": true
+      },
+      {
+        "query": "manifest",
+        "p50_ms": 0.027,
+        "p95_ms": 0.029,
+        "budget_ms": 10.0,
+        "rows": 107,
+        "ok": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+# Rust build output
+/target/
+
+# Compiled binaries (produced by `make plugin`)
+/bin/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Editor / OS
+*.swp
+*.swo
+.DS_Store
+
+# Local tooling state (not part of the project)
+.devws/
+.codemode.json
+
+# AgentForge local state — none of it ships. The seven **/.agentforge/* lines
+# match the SessionStart hook's baseline so it stops re-injecting its block;
+# .agentforge/ and *.receipt.json keep the rest (incl. email-bearing receipts) out.
+.agentforge/
+*.receipt.json
+**/.agentforge/audit.jsonl
+**/.agentforge/backups/
+**/.agentforge/tombstones/
+**/.agentforge/logs/
+**/.agentforge/sessions/
+**/.agentforge/diagnostics/
+**/.agentforge/cache/

@@ -1,0 +1,152 @@
+pub mod datadir;
+pub mod extract;
+pub mod extract_go;
+pub mod extract_rust;
+pub mod extract_ts;
+pub mod navindex;
+pub mod rawsearch;
+pub mod refs;
+pub mod schema;
+pub mod shard;
+pub mod slice;
+pub mod sync;
+pub mod tsutil;
+pub mod walk;
+
+use std::path::Path;
+
+pub fn is_github_remote(remote: Option<&str>) -> bool {
+    let Some(r) = remote else { return false };
+    let after_scheme = r.split("://").last().unwrap_or(r);
+    let host_part = match after_scheme.split_once(':') {
+        Some((before, _)) => before,
+        None => after_scheme,
+    };
+    let host = host_part.rsplit('@').next().unwrap_or(host_part);
+    let host = host.split('/').next().unwrap_or(host);
+    host == "github.com" || host.ends_with(".github.com")
+}
+
+pub fn default_workers() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+}
+
+pub fn par_each<T, F>(items: &[T], workers: usize, f: F)
+where
+    T: Sync,
+    F: Fn(&T) + Sync,
+{
+    if items.is_empty() {
+        return;
+    }
+    let workers = workers.max(1).min(items.len());
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let next = &next;
+    let f = &f;
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(move || loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if i >= items.len() {
+                    break;
+                }
+                f(&items[i]);
+            });
+        }
+    });
+}
+
+pub fn git_remote_of(root: &Path) -> Option<String> {
+    // A linked worktree or submodule stores `.git` as a FILE (`gitdir: ...`)
+    // rather than a directory, so `.git/config` won't resolve here and the repo
+    // stays in the local view only. Normal clones have a real `.git/config`.
+    let config = std::fs::read_to_string(root.join(".git/config")).ok()?;
+    let mut in_origin = false;
+    for line in config.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            in_origin = t.starts_with("[remote \"origin\"]");
+            continue;
+        }
+        if in_origin {
+            if let Some((key, val)) = t.split_once('=') {
+                if key.trim() == "url" {
+                    return Some(val.trim().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn repo_name_of(root: &Path) -> String {
+    root.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("code")
+        .to_string()
+}
+
+pub fn index_repo(root: &Path) -> shard::Shard {
+    let scan = walk::scan_repo(root);
+    let site = repo_name_of(root);
+    let mut records = Vec::new();
+    let mut defs = Vec::new();
+    let mut metas = Vec::new();
+    let mut edges = Vec::new();
+    for (rel, module) in &scan.modules {
+        let source_path = root.join(rel);
+        let source = match std::fs::read_to_string(&source_path) {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        let slice = slice::module_to_records(&source, module, rel, &site);
+        records.extend(slice.records);
+        defs.extend(slice.defs);
+        metas.extend(slice.metas);
+        edges.extend(slice.edges);
+    }
+    shard::Shard {
+        git_remote: git_remote_of(root),
+        root: root.to_path_buf(),
+        records,
+        defs,
+        refs: scan.refs,
+        metas,
+        edges,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_github_remote_matches_only_real_github_hosts() {
+        assert!(is_github_remote(Some("https://github.com/o/r.git")));
+        assert!(is_github_remote(Some("git@github.com:o/r.git")));
+        assert!(is_github_remote(Some("ssh://git@github.com/o/r")));
+        assert!(!is_github_remote(Some("https://notgithub.com/o/r")));
+        assert!(!is_github_remote(Some("https://github.com.evil.test/o/r")));
+        assert!(!is_github_remote(Some("git@gitlab.com:o/r.git")));
+        assert!(!is_github_remote(None));
+    }
+
+    #[test]
+    fn par_each_visits_every_item_exactly_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let items: Vec<usize> = (0..1000).collect();
+        let seen: Vec<AtomicUsize> = (0..1000).map(|_| AtomicUsize::new(0)).collect();
+        par_each(&items, 8, |&i| {
+            seen[i].fetch_add(1, Ordering::Relaxed);
+        });
+        assert!(seen.iter().all(|c| c.load(Ordering::Relaxed) == 1));
+    }
+
+    #[test]
+    fn par_each_empty_is_noop() {
+        let items: Vec<usize> = vec![];
+        par_each(&items, 4, |_| panic!("should not run"));
+    }
+}

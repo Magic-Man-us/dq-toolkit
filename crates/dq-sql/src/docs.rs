@@ -1,0 +1,182 @@
+use dq_engine::doc_sets;
+use rusqlite::{params, Connection};
+use std::path::{Path, PathBuf};
+
+type DynErr = Box<dyn std::error::Error>;
+
+/// Repo/plugin root holding config/doc_sets.toml + data/. Resolution order:
+/// `--docs-root`, then `$DQ_DOCS_ROOT`, then `$CLAUDE_PLUGIN_ROOT` (the deployed
+/// plugin), then the current directory — so running from a checkout just works.
+pub fn docs_root(flag: Option<&str>) -> PathBuf {
+    if let Some(d) = flag {
+        return PathBuf::from(d);
+    }
+    for var in ["DQ_DOCS_ROOT", "CLAUDE_PLUGIN_ROOT"] {
+        if let Ok(d) = std::env::var(var) {
+            if !d.is_empty() {
+                return PathBuf::from(d);
+            }
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+/// Load every doc set from <root>/config/doc_sets.toml + <root>/<data_dir>/*.jsonl
+/// into `symbols` (kind='doc') and the `sources` registry. Full replace: every
+/// doc row is cleared first, so a set dropped from the manifest leaves no
+/// orphans, then the current manifest is reloaded — all in one transaction, so
+/// a mid-load failure rolls back to the prior state.
+pub fn load_docsets(conn: &mut Connection, root: &Path) -> Result<usize, DynErr> {
+    let cfg = std::fs::read_to_string(root.join("config").join("doc_sets.toml"))?;
+    let manifest = doc_sets::parse(&cfg)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let mut total = 0usize;
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM symbols WHERE kind='doc'", [])?;
+    tx.execute("DELETE FROM sources WHERE kind='doc'", [])?;
+    {
+        let mut ins = tx.prepare(
+            "INSERT INTO symbols(repo, path, lang, signature, body, anchor, heading_level, url, kind, category)
+             VALUES (?1, ?2, 'doc', ?3, ?4, ?5, ?6, ?7, 'doc', ?8)",
+        )?;
+        for set in &manifest.sets {
+            let mut count = 0i64;
+            for file in &set.jsonl_files {
+                let path = root.join(&set.data_dir).join(file);
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                for line in text.lines() {
+                    let line = line.trim();
+                    if line.is_empty() {
+                        continue;
+                    }
+                    let r: dq_engine::DocRecord = serde_json::from_str(line)?;
+                    ins.execute(params![
+                        set.name,
+                        r.page,
+                        r.title,
+                        r.md_text,
+                        r.anchor,
+                        r.heading_level,
+                        r.url,
+                        r.category
+                    ])?;
+                    count += 1;
+                }
+            }
+            tx.execute(
+                "INSERT INTO sources(name, kind, origin_type, record_count, indexed_at)
+                 VALUES (?1, 'doc', 'local', ?2, ?3)",
+                params![set.name, count, now],
+            )?;
+            total += count as usize;
+        }
+    }
+    tx.commit()?;
+    Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_a_doc_set_into_symbols_and_sources() {
+        let dir = std::env::temp_dir().join(format!("dqdocs_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::write(
+            dir.join("config/doc_sets.toml"),
+            "[[sets]]\nname = \"demo\"\ndisplay_name = \"Demo\"\ndata_dir = \"data\"\njsonl_files = [\"demo.jsonl\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("data/demo.jsonl"),
+            "{\"title\":\"Intro\",\"anchor\":\"intro\",\"heading_level\":1,\"md_text\":\"hello world\",\"url\":\"https://x/y#intro\",\"page\":\"docs/intro\",\"source_site\":\"demo\"}\n",
+        )
+        .unwrap();
+
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        let n = load_docsets(&mut conn, &dir).unwrap();
+        assert_eq!(n, 1);
+
+        let (repo, kind, sig, body): (String, String, String, String) = conn
+            .query_row(
+                "SELECT repo, kind, signature, body FROM symbols WHERE kind='doc'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (repo.as_str(), kind.as_str(), sig.as_str(), body.as_str()),
+            ("demo", "doc", "Intro", "hello world")
+        );
+        let scount: i64 = conn
+            .query_row(
+                "SELECT record_count FROM sources WHERE name='demo' AND kind='doc'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(scount, 1);
+
+        let fts: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM symbols_fts WHERE symbols_fts MATCH 'hello'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(fts, 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dropping_a_set_from_the_manifest_prunes_its_rows() {
+        let dir = std::env::temp_dir().join(format!("dqdocs_prune_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let rec = |site: &str| {
+            format!("{{\"title\":\"T\",\"anchor\":\"t\",\"heading_level\":1,\"md_text\":\"body\",\"url\":\"https://x/{site}#t\",\"page\":\"docs/t\",\"source_site\":\"{site}\"}}\n")
+        };
+        std::fs::write(dir.join("data/a.jsonl"), rec("a")).unwrap();
+        std::fs::write(dir.join("data/b.jsonl"), rec("b")).unwrap();
+
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+
+        let two = "[[sets]]\nname = \"a\"\ndata_dir = \"data\"\njsonl_files = [\"a.jsonl\"]\n\
+                   [[sets]]\nname = \"b\"\ndata_dir = \"data\"\njsonl_files = [\"b.jsonl\"]\n";
+        std::fs::write(dir.join("config/doc_sets.toml"), two).unwrap();
+        load_docsets(&mut conn, &dir).unwrap();
+
+        let one = "[[sets]]\nname = \"a\"\ndata_dir = \"data\"\njsonl_files = [\"a.jsonl\"]\n";
+        std::fs::write(dir.join("config/doc_sets.toml"), one).unwrap();
+        load_docsets(&mut conn, &dir).unwrap();
+
+        let b_symbols: i64 = conn
+            .query_row("SELECT count(*) FROM symbols WHERE repo='b'", [], |r| r.get(0))
+            .unwrap();
+        let b_sources: i64 = conn
+            .query_row("SELECT count(*) FROM sources WHERE name='b'", [], |r| r.get(0))
+            .unwrap();
+        let b_fts: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM symbols_fts WHERE symbols_fts MATCH 'body'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!((b_symbols, b_sources, b_fts), (0, 0, 1));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

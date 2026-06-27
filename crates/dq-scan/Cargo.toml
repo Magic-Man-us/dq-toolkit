@@ -1,0 +1,22 @@
+[package]
+name = "dq-scan"
+version = "0.1.0"
+publish = false
+license = "MIT"
+edition.workspace = true
+
+[[bin]]
+name = "dq-scan"
+path = "src/bin/dq-scan.rs"
+
+[dependencies]
+regex = { workspace = true }
+dq-engine = { workspace = true }
+rmp-serde = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tree-sitter = "0.26"
+tree-sitter-python = "0.25"
+tree-sitter-rust = "0.24"
+tree-sitter-typescript = "0.23"
+tree-sitter-go = "0.25.0"

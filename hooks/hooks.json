@@ -28,6 +28,42 @@
           }
         ]
       }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "research|code-research",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/usage-subagent-start.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp__plugin_dq-toolkit_dq__",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/usage-tool.sh",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "research|code-research",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/usage-subagent-stop.sh",
+            "timeout": 5
+          }
+        ]
+      }
     ]
   }
 }

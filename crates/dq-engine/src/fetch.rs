@@ -1,10 +1,11 @@
 //! Outbound HTTP with an SSRF guard, shared by ingest (crawling doc sources) and
-//! the query side (the live `fetch` op). The single HTTP client bakes in a redirect
-//! policy that re-validates every hop, so the blocklist below is the one place an
-//! outbound request's target is checked.
+//! the query side (the live `fetch` op). The blocklist is enforced at DNS resolution
+//! via a custom resolver on the client, so the address reqwest connects to is the one
+//! that was checked — there is no separate validate-time lookup to rebind against. A
+//! redirect policy re-checks every hop on top.
 
-use std::net::{IpAddr, ToSocketAddrs};
-use std::sync::LazyLock;
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -22,6 +23,7 @@ static HTTP_CLIENT: LazyLock<reqwest::blocking::Client> = LazyLock::new(|| {
     reqwest::blocking::Client::builder()
         .timeout(HTTP_TIMEOUT)
         .connect_timeout(Duration::from_secs(10))
+        .dns_resolver(Arc::new(GuardedResolver))
         .redirect(reqwest::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= MAX_REDIRECTS {
                 return attempt.error("too many redirects");
@@ -44,12 +46,14 @@ pub fn http_client() -> &'static reqwest::blocking::Client {
 fn ip_is_blocked(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
+            let oct = v4.octets();
             v4.is_private()
                 || v4.is_loopback()
                 || v4.is_link_local()
                 || v4.is_unspecified()
                 || v4.is_broadcast()
-                || v4.octets()[0] == 0
+                || oct[0] == 0
+                || (oct[0] == 100 && (oct[1] & 0xc0) == 64) // 100.64.0.0/10 CGNAT (cloud pod nets)
         }
         IpAddr::V6(v6) => {
             if let Some(mapped) = v6.to_ipv4_mapped() {
@@ -61,6 +65,35 @@ fn ip_is_blocked(ip: IpAddr) -> bool {
                 || (seg0 & 0xfe00) == 0xfc00 // fc00::/7 unique-local
                 || (seg0 & 0xffc0) == 0xfe80 // fe80::/10 link-local
         }
+    }
+}
+
+/// Resolve a host to its allowed addresses, dropping every blocked one.
+fn resolve_allowed(host: &str) -> std::io::Result<Vec<SocketAddr>> {
+    Ok((host, 0u16)
+        .to_socket_addrs()?
+        .filter(|addr| !ip_is_blocked(addr.ip()))
+        .collect())
+}
+
+/// DNS resolver installed on [`HTTP_CLIENT`] so the address reqwest *connects* to is
+/// the one the blocklist checked — there is no second, unchecked lookup at connect
+/// time for a rebinding attack to exploit. Returns only allowed addresses; a host that
+/// resolves entirely to blocked space yields none, so the connection fails.
+struct GuardedResolver;
+
+impl reqwest::dns::Resolve for GuardedResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(async move {
+            let host = name.as_str().to_owned();
+            match resolve_allowed(&host) {
+                Ok(addrs) if !addrs.is_empty() => {
+                    Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+                }
+                Ok(_) => Err(format!("no allowed (non-internal) address for {host}").into()),
+                Err(e) => Err(Box::new(e) as Box<dyn std::error::Error + Send + Sync>),
+            }
+        })
     }
 }
 
@@ -158,6 +191,10 @@ mod tests {
         assert!(ip_is_blocked("10.0.0.1".parse().unwrap()));
         assert!(ip_is_blocked("192.168.1.1".parse().unwrap()));
         assert!(ip_is_blocked("169.254.169.254".parse().unwrap())); // cloud metadata
+        assert!(ip_is_blocked("100.64.0.1".parse().unwrap())); // CGNAT lower edge
+        assert!(ip_is_blocked("100.127.255.255".parse().unwrap())); // CGNAT upper edge
+        assert!(!ip_is_blocked("100.63.255.255".parse().unwrap())); // just below CGNAT — public
+        assert!(!ip_is_blocked("100.128.0.0".parse().unwrap())); // just above CGNAT — public
         assert!(!ip_is_blocked("8.8.8.8".parse().unwrap()));
     }
 
@@ -166,6 +203,13 @@ mod tests {
         assert!(ip_is_blocked("::1".parse().unwrap()));
         assert!(ip_is_blocked("fc00::1".parse().unwrap()));
         assert!(ip_is_blocked("fe80::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn resolver_drops_blocked_host() {
+        // localhost resolves only to loopback, which is blocked → no allowed address,
+        // so GuardedResolver yields nothing and the connection can never be made.
+        assert!(resolve_allowed("localhost").unwrap().is_empty());
     }
 
     #[test]

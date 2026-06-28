@@ -1,33 +1,22 @@
 ---
 name: doc-search
 description: Answer library/API/config/behavior questions from the dq MCP tools - installed doc sets, offline, cited - instead of memory or the web. Use when you are about to write or explain code that calls a third-party library or tool, or to confirm an API signature, config option, or documented behavior. To search your own source code use code-search; to add a doc set use resolve-doc-source.
+context: fork
+agent: research
 ---
 
 # Doc Search
 
-Answer library/API/config/behavior questions from the dq MCP tools, not from memory and not by
-fetching the web. dq has the installed docs offline; use it.
+Answer this library/API/config/behavior question from the dq doc index: **$ARGUMENTS**
 
-## Default: dispatch the dq-research agent
+Search the installed doc sets (offline, cited), retrieve full records (not just snippets), and
+return the exact answer with its citation. Never guess an API or fetch the web when dq has the
+set; if the index genuinely lacks it, say so. The query method and output contract are in your
+agent system prompt. If no question was given above, ask what to look up.
 
-For anything beyond a single trivial fact - comparing options, multi-step research, "how does X
-work", confirming a full signature or config block - dispatch the `dq-toolkit:dq-research`
-agent with the question:
+## The dq tools
 
-> Agent(subagent_type "dq-toolkit:dq-research", "<the user's actual question>")
-
-It owns the dq MCP tools: it searches docs and code, retrieves full records (not just snippets),
-and returns the exact answer with citations on its own context, so the results don't clog yours.
-It never guesses an API; if the index lacks it, it says so.
-
-Several independent questions at once? Dispatch one `dq-research` per question in a single
-message - they run in parallel, each on its own context, and you synthesize the returned
-answers. One question -> one agent.
-
-## Quick path: one MCP tool call inline
-
-When you need a single value right now (one signature, one config key) and a subagent round-trip
-isn't worth it, call the tool directly:
+The key calls:
 
 - `mcp__plugin_dq-toolkit_dq__search(query, kind="doc", site?, category?, limit?, offset?, full?, max_chars?)` - ranked hits, each with a match-centered `snippet`, a `truncated` flag, and a `url`; `offset` pages deeper and `total` reports the full match count. Ranking is BM25 full-text (lexical only - no semantic/vector mode).
 - Pass `full=True` to get each truncated hit's complete `body` inline; otherwise, if a hit's `truncated` is true, call `mcp__plugin_dq-toolkit_dq__get(url)` for the full body. To pull several bodies at once, `mcp__plugin_dq-toolkit_dq__get_many(urls)`.

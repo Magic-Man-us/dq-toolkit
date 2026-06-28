@@ -1,33 +1,24 @@
 ---
 name: code-search
-description: Find where something is defined, what references it, or an existing example across the codebase through the dq MCP tools - every indexed repo at once, whole symbol bodies with exact locations. Use when you need to locate a definition, find callers, or avoid duplicating an existing pattern, before grepping or hand-exploring. For third-party library docs use doc-search; to refresh the index run `dq-scan refresh && dq-sql index`.
+description: Find, trace, or investigate code across local or GitHub repos through the dq index - where a symbol is defined, who references it, an existing pattern to reuse, what changed in recent commits, whether a change is risky, or how data flows upstream/downstream. Returns cited findings (file#Lstart-Lend, commit SHA). For third-party library docs use doc-search; to refresh the index run `dq-scan refresh && dq-sql index`.
+context: fork
+agent: code-research
 ---
 
 # Code Search
 
-Find code through the dq MCP tools, not by grepping or reading whole files, when the task is
-"where is this defined", "what references this", "find an example", or "don't duplicate an
-existing pattern". The MCP spans every indexed repo and returns full symbol bodies with exact
-`file#Lstart-Lend` locations.
+Find, trace, or investigate code for this request: **$ARGUMENTS**
 
-## Default: dispatch the dq-research agent
+The dq MCP index is the primary surface - it spans every indexed repo and returns whole symbol
+bodies with exact `file#Lstart-Lend` locations. Use it before grepping or reading whole files.
+The full method - locating and indexing a local or GitHub target, tracing callers/callees,
+reading commits and diffs, flagging risky changes - is in your agent system prompt. Return tight,
+cited findings. If no request was given above, ask for the symbol, file, repo, or change to
+investigate.
 
-For exploration beyond a single lookup - tracing a feature, mapping callers, finding the right
-existing pattern across repos - dispatch the `dq-toolkit:dq-research` agent:
+## The dq tools
 
-> Agent(subagent_type "dq-toolkit:dq-research", "<what you're trying to find>")
-
-It owns the dq MCP tools (code and docs), runs the right `def`/`refs`/`search`/`grep` queries,
-and returns the exact symbols with locations on its own context, so the search churn stays out
-of yours.
-
-Several independent lookups at once? Dispatch one `dq-research` per lookup in a single
-message - they run in parallel, each on its own context, and you synthesize the returned
-answers. One lookup -> one agent.
-
-## Quick path: one MCP tool call inline
-
-For a single "where is X / who calls X", call the tool directly:
+For a single "where is X / who calls X", the key calls:
 
 - Trace a symbol in one call (definition(s) + body + references): `mcp__plugin_dq-toolkit_dq__explore(name, site?, max_refs?, context?)` - prefer this over chaining `def` -> `get` -> `refs`; references are capped at `max_refs` (default 50), full count in `total_references`
 - Go to definition: `mcp__plugin_dq-toolkit_dq__def(name)`

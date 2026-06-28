@@ -155,7 +155,7 @@ dq-sql grep "struct .*Config" --lang rust --site dq-toolkit --json
 
 ### As a Claude Code plugin
 
-The plugin works automatically — start a session and the `doc-search` and `code-search` skills route lookups through the dq MCP tools (or dispatch the `dq-research` subagent for deeper exploration). `resolve-doc-source` adds new doc sets, and `dq-scan refresh && dq-sql index` refreshes the code index.
+The plugin works automatically — start a session and the `doc-search`, `code-search`, and `resolve-doc-source` skills run as forked subagents (`research`, `code-research`, `doc-source-resolver`) that own the dq tools and return cited results. `dq-scan refresh && dq-sql index` refreshes the code index.
 
 ## Development
 
@@ -216,8 +216,9 @@ dq-toolkit/
 │   ├── doc-search/            # Library/API doc lookup (dq MCP tools)
 │   └── code-search/           # Repo-wide code navigation (dq MCP tools)
 ├── agents/
-│   ├── dq-research.md         # Subagent for deep dq index research
-│   └── doc-source-resolver.md # Subagent that resolves a library to its doc source
+│   ├── dq-research.md             # research: cited doc/code retrieval from the dq index
+│   ├── dq-code-research.md        # code-research: investigate a repo (commits, bugs, upstream/downstream)
+│   └── dq-doc-source-resolver.md  # doc-source-resolver: resolve a library to its doc source
 ├── .github/
 │   ├── workflows/             # ci.yml (build/clippy/test) + security.yml (OSV + cargo-deny)
 │   └── dependabot.yml         # Grouped weekly cargo + actions updates

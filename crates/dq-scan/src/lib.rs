@@ -28,9 +28,15 @@ pub fn is_github_remote(remote: Option<&str>) -> bool {
 }
 
 pub fn default_workers() -> usize {
-    std::thread::available_parallelism()
+    let cores = std::thread::available_parallelism()
         .map(|n| n.get())
-        .unwrap_or(4)
+        .unwrap_or(4);
+    // Background SessionStart work sets DQ_MAX_THREADS to stay off the user's cores; a
+    // user-initiated run leaves it unset and uses every core.
+    match std::env::var("DQ_MAX_THREADS").ok().and_then(|v| v.parse::<usize>().ok()) {
+        Some(cap) if cap >= 1 => cap.min(cores),
+        _ => cores,
+    }
 }
 
 pub fn par_each<T, F>(items: &[T], workers: usize, f: F)

@@ -11,7 +11,10 @@
 # must stay diagnosable.
 set -euo pipefail
 
-BIN="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}/bin/dq-sql"
+# dq binaries: the persistent data dir (marketplace build), else plugin root / checkout.
+BIN_DIR="${CLAUDE_PLUGIN_DATA:-}/bin"
+[ -x "$BIN_DIR/dq-sql" ] || BIN_DIR="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}/bin"
+BIN="$BIN_DIR/dq-sql"
 PROJ="${CLAUDE_PROJECT_DIR:-$PWD}"
 LOG_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/dq"
 LOG="$LOG_DIR/index-bg.log"
@@ -21,4 +24,9 @@ git -C "$PROJ" remote get-url origin 2>/dev/null | grep -qE '[@/]github\.com[:/]
 
 mkdir -p "$LOG_DIR"
 printf '\n=== %s  index --repo %s ===\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$PROJ" >>"$LOG"
-nohup "$BIN" index --repo "$PROJ" >>"$LOG" 2>&1 &
+# Throttled: idle CPU (nice) + disk (ionice) priority and half the cores (DQ_MAX_THREADS),
+# so the background index stays off the user's machine. A manual `dq-sql index` is unthrottled.
+jobs="$(( $(nproc 2>/dev/null || echo 2) / 2 ))"; [ "$jobs" -lt 1 ] && jobs=1
+throttle="nice -n 19"
+command -v ionice >/dev/null 2>&1 && throttle="ionice -c3 $throttle"
+DQ_MAX_THREADS="$jobs" nohup $throttle "$BIN" index --repo "$PROJ" >>"$LOG" 2>&1 &

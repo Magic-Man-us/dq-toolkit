@@ -6,6 +6,6 @@
     "name": "magicman"
   },
   "mcpServers": {
-    "dq": { "command": "${CLAUDE_PLUGIN_ROOT}/bin/dq-mcp" }
+    "dq": { "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch-mcp.sh" }
   }
 }

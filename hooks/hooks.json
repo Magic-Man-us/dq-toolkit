@@ -6,6 +6,13 @@
         "hooks": [
           {
             "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/build-binaries.sh",
+            "async": true,
+            "timeout": 1800,
+            "statusMessage": "dq-toolkit: building binaries"
+          },
+          {
+            "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/scripts/code-index.sh",
             "timeout": 30
           },

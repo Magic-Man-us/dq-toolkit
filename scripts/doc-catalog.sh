@@ -3,7 +3,9 @@
 # model knows what's available. Reads the live store via dq-sql — no sidecars.
 set -euo pipefail
 
-bin_dir="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}/bin"
+# dq binaries: the persistent data dir (marketplace build), else plugin root / checkout.
+bin_dir="${CLAUDE_PLUGIN_DATA:-}/bin"
+[ -x "$bin_dir/dq-sql" ] || bin_dir="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}/bin"
 [ -x "$bin_dir/dq-sql" ] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 

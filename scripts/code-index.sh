@@ -4,7 +4,10 @@
 # SessionStart adds stdout to context, so plain printing is enough.
 set -euo pipefail
 
-BIN_DIR="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}/bin"
+# dq binaries: the persistent data dir (marketplace install builds there), else the
+# plugin root's bin/ (local `make deploy`) or a checkout.
+BIN_DIR="${CLAUDE_PLUGIN_DATA:-}/bin"
+[ -x "$BIN_DIR/dq-sql" ] || BIN_DIR="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}/bin"
 
 # Portable bounded run: GNU `timeout` (Linux) or `gtimeout` (macOS/coreutils);
 # if neither exists, run the command directly (dropping the duration arg).
@@ -25,7 +28,7 @@ summary=$(run_bounded 5 "$BIN_DIR/dq-sql" sources 2>/dev/null || true)
 [ -n "$summary" ] || exit 0
 
 cat <<EOF
-Your code is indexed in dq (code.db) — query it through the dq MCP tools (search/def/refs/grep/ast), not by grepping across every repo. Whole symbol bodies, exact file#Lstart-Lend.
+Your code is indexed in dq (code.db) — query it through the dq MCP tools, not by grepping across every repo. Whole symbol bodies, exact file#Lstart-Lend.
   $summary
 Scope to one repo with the tools' site arg (e.g. site="dq-toolkit").
 EOF

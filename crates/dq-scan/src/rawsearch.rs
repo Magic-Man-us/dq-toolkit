@@ -61,9 +61,7 @@ where
     if files.is_empty() {
         return Vec::new();
     }
-    let n = std::thread::available_parallelism()
-        .map(|x| x.get())
-        .unwrap_or(4);
+    let n = crate::default_workers();
     let chunk_size = files.len().div_ceil(n);
     let seen = AtomicUsize::new(0);
     let per_file = &per_file;

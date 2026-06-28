@@ -10,7 +10,9 @@ Every `search` hit is the same uniform record, for both code and docs: `repo`, `
 `truncated`, and `retrieve`. The envelope carries `total` (the full match count, before
 `limit`/`offset`) and a `note` (non-null when a queried source is stale). When a hit is
 `truncated`, call `get(url)` (or pass `full=true` to `search`) for the complete `body`; with
-`full=true` each hydrated hit gains a `body` field. See
+`full=true` each hydrated hit gains a `body` field. `get(url)` returns the stored body;
+`fetch(url)` returns the same record's live page re-fetched and cleaned to text (for an
+indexed doc url whose stored body is stale or truncated). See
 [examples/schemas.md](../examples/schemas.md).
 
 ## Sources / Manifest Output

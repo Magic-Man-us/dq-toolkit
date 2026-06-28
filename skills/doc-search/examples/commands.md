@@ -29,6 +29,15 @@ mcp__plugin_dq-toolkit_dq__search("validators", site="pydantic", kind="doc", lim
 mcp__plugin_dq-toolkit_dq__get("<url from a truncated search hit>")
 ```
 
+## Refresh A Stale Or Truncated Record Live
+
+`get` returns the stored body; `fetch` re-fetches the record's current page (cleaned to
+text). Only a url already in the index, taken verbatim from a hit.
+
+```
+mcp__plugin_dq-toolkit_dq__fetch("<doc-record url from a search/get hit>")
+```
+
 ## No Results: Confirm The Set Is Loaded
 
 ```

@@ -40,4 +40,7 @@ Porter stemming (so "validators" matches "validate"). Punctuation - including `_
 `-` - separates tokens; there is no custom tokenizer.
 
 If results are weak, search important identifiers separately. If a hit is `truncated`, call
-`mcp__plugin_dq-toolkit_dq__get(url)` for the full body.
+`mcp__plugin_dq-toolkit_dq__get(url)` for the full stored body. If that stored body is itself
+truncated or looks stale, `mcp__plugin_dq-toolkit_dq__fetch(url)` re-fetches the record's
+**live** page (cleaned to text) - but only a url already in the index, taken verbatim from a
+hit; it refuses any non-record url and any non-public address.

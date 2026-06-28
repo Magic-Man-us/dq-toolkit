@@ -3,6 +3,17 @@ name: doc-search
 description: Answer library/API/config/behavior questions from the dq MCP tools - installed doc sets, offline, cited - instead of memory or the web. Use when you are about to write or explain code that calls a third-party library or tool, or to confirm an API signature, config option, or documented behavior. To search your own source code use code-search; to add a doc set use resolve-doc-source.
 context: fork
 agent: research
+metadata:
+  - name: dq doc index
+    description: Installed doc sets searchable offline in code.db (kind='doc'); returns exact, cited library/API/config text instead of memory or the web.
+  - name: dq tools
+    description: The dq MCP tools for documentation search, full record retrieval, and live re-fetch of an indexed page.
+  - author: magic-man
+  - tags:
+    - docs
+    - search
+    - api
+    - reference
 ---
 
 # Doc Search

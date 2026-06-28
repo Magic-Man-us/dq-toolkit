@@ -1,0 +1,656 @@
+# JSON Schema (Draft 2020-12) for SKILL.md YAML frontmatter.
+# GENERATED from agent_generator.models.skill.SkillFrontmatter — do not edit by hand.
+# Regenerate: uv run python -m agent_generator.models.skill.export_schema
+$defs:
+  AgentEffort:
+    description: Mirrors the SDK's `EffortLevel` so any level the agent runtime accepts can be emitted.
+    enum:
+    - low
+    - medium
+    - high
+    - xhigh
+    - max
+    title: AgentEffort
+    type: string
+  AgentHook:
+    description: Multi-turn agentic verifier with tool access (experimental).
+    properties:
+      timeout:
+        anyOf:
+        - description: Seconds the hook may run before it is killed. Defaults vary by type (command/http/mcp_tool
+            600, prompt 30, agent 60) and the docs set no maximum, so the cap is only an absurd-value
+            guard, not a product limit.
+          examples:
+          - 30
+          - 120
+          - 600
+          maximum: 86400
+          minimum: 1
+          title: Hook timeout
+          type: integer
+        - type: 'null'
+        default: null
+        title: Timeout
+      statusMessage:
+        anyOf:
+        - description: Text shown while the hook runs.
+          maxLength: 200
+          minLength: 1
+          title: Status message
+          type: string
+        - type: 'null'
+        default: null
+        title: Statusmessage
+      once:
+        default: false
+        title: Once
+        type: boolean
+      if:
+        anyOf:
+        - description: A single permission rule narrowing when the handler runs on tool events, e.g. 'Bash(git
+            *)' or 'Edit(*.ts)'; ignored on non-tool events.
+          examples:
+          - Bash(rm *)
+          - Edit(*.ts)
+          maxLength: 400
+          pattern: ^[A-Za-z][A-Za-z0-9_]*(\(.*\))?$
+          title: Hook condition
+          type: string
+        - type: 'null'
+        default: null
+        title: If
+      prompt:
+        description: Prompt a prompt or agent hook evaluates; `$ARGUMENTS` injects the input JSON.
+        examples:
+        - Verify all unit tests pass. $ARGUMENTS
+        maxLength: 8000
+        minLength: 1
+        title: Hook prompt
+        type: string
+      model:
+        anyOf:
+        - description: Model a prompt or agent hook evaluates with; omit for a fast default.
+          examples:
+          - haiku
+          maxLength: 64
+          minLength: 1
+          title: Hook model
+          type: string
+        - type: 'null'
+        default: null
+        title: Model
+      type:
+        const: agent
+        default: agent
+        title: Type
+        type: string
+    required:
+    - prompt
+    title: AgentHook
+    type: object
+  CommandHook:
+    description: Runs a shell command, or spawns an executable directly when `args` is set.
+    properties:
+      timeout:
+        anyOf:
+        - description: Seconds the hook may run before it is killed. Defaults vary by type (command/http/mcp_tool
+            600, prompt 30, agent 60) and the docs set no maximum, so the cap is only an absurd-value
+            guard, not a product limit.
+          examples:
+          - 30
+          - 120
+          - 600
+          maximum: 86400
+          minimum: 1
+          title: Hook timeout
+          type: integer
+        - type: 'null'
+        default: null
+        title: Timeout
+      statusMessage:
+        anyOf:
+        - description: Text shown while the hook runs.
+          maxLength: 200
+          minLength: 1
+          title: Status message
+          type: string
+        - type: 'null'
+        default: null
+        title: Statusmessage
+      once:
+        default: false
+        title: Once
+        type: boolean
+      if:
+        anyOf:
+        - description: A single permission rule narrowing when the handler runs on tool events, e.g. 'Bash(git
+            *)' or 'Edit(*.ts)'; ignored on non-tool events.
+          examples:
+          - Bash(rm *)
+          - Edit(*.ts)
+          maxLength: 400
+          pattern: ^[A-Za-z][A-Za-z0-9_]*(\(.*\))?$
+          title: Hook condition
+          type: string
+        - type: 'null'
+        default: null
+        title: If
+      type:
+        const: command
+        default: command
+        title: Type
+        type: string
+      command:
+        description: Command a command hook runs, or the executable to spawn when `args` is set.
+        examples:
+        - ./run-tests.sh
+        maxLength: 4000
+        minLength: 1
+        title: Shell command
+        type: string
+      args:
+        default: []
+        items:
+          description: One argument in a command hook's argument vector.
+          maxLength: 2000
+          title: Shell argument
+          type: string
+        title: Args
+        type: array
+      async:
+        default: false
+        title: Async
+        type: boolean
+      asyncRewake:
+        default: false
+        title: Asyncrewake
+        type: boolean
+      shell:
+        anyOf:
+        - $ref: '#/$defs/HookShell'
+        - type: 'null'
+        default: null
+    required:
+    - command
+    title: CommandHook
+    type: object
+  ForkContext:
+    description: The only documented `context` value — run the skill in a forked subagent context.
+    enum:
+    - fork
+    title: ForkContext
+    type: string
+  HookConfig:
+    additionalProperties:
+      items:
+        $ref: '#/$defs/MatcherGroup'
+      type: array
+    description: 'The value of a `hooks` settings key (or a plugin''s hooks.json): events mapped to their
+
+      matcher groups. Enforces that each handler `type` is one its event supports.'
+    propertyNames:
+      $ref: '#/$defs/HookEvent'
+    title: HookConfig
+    type: object
+  HookEvent:
+    description: 'An event a hook can fire on. Which handler `type`s an event accepts varies — see
+
+      `EVENT_HANDLER_TYPES`.'
+    enum:
+    - PreToolUse
+    - PostToolUse
+    - PostToolUseFailure
+    - PostToolBatch
+    - PermissionDenied
+    - PermissionRequest
+    - UserPromptSubmit
+    - UserPromptExpansion
+    - Stop
+    - SubagentStop
+    - TaskCompleted
+    - TaskCreated
+    - TeammateIdle
+    - ConfigChange
+    - CwdChanged
+    - Elicitation
+    - ElicitationResult
+    - FileChanged
+    - InstructionsLoaded
+    - Notification
+    - PostCompact
+    - PreCompact
+    - SessionEnd
+    - StopFailure
+    - SubagentStart
+    - WorktreeCreate
+    - WorktreeRemove
+    - SessionStart
+    - Setup
+    title: HookEvent
+    type: string
+  HookShell:
+    description: Interpreter a command hook runs under.
+    enum:
+    - bash
+    - powershell
+    title: HookShell
+    type: string
+  HttpHook:
+    description: POSTs the event JSON to an endpoint and reads the decision from the response body.
+    properties:
+      timeout:
+        anyOf:
+        - description: Seconds the hook may run before it is killed. Defaults vary by type (command/http/mcp_tool
+            600, prompt 30, agent 60) and the docs set no maximum, so the cap is only an absurd-value
+            guard, not a product limit.
+          examples:
+          - 30
+          - 120
+          - 600
+          maximum: 86400
+          minimum: 1
+          title: Hook timeout
+          type: integer
+        - type: 'null'
+        default: null
+        title: Timeout
+      statusMessage:
+        anyOf:
+        - description: Text shown while the hook runs.
+          maxLength: 200
+          minLength: 1
+          title: Status message
+          type: string
+        - type: 'null'
+        default: null
+        title: Statusmessage
+      once:
+        default: false
+        title: Once
+        type: boolean
+      if:
+        anyOf:
+        - description: A single permission rule narrowing when the handler runs on tool events, e.g. 'Bash(git
+            *)' or 'Edit(*.ts)'; ignored on non-tool events.
+          examples:
+          - Bash(rm *)
+          - Edit(*.ts)
+          maxLength: 400
+          pattern: ^[A-Za-z][A-Za-z0-9_]*(\(.*\))?$
+          title: Hook condition
+          type: string
+        - type: 'null'
+        default: null
+        title: If
+      type:
+        const: http
+        default: http
+        title: Type
+        type: string
+      url:
+        description: Endpoint an http hook POSTs the event JSON to.
+        examples:
+        - http://localhost:8080/hooks/tool-use
+        maxLength: 2000
+        pattern: ^https?://
+        title: Hook URL
+        type: string
+      headers:
+        default: {}
+        patternProperties:
+          ^[A-Za-z0-9-]+$:
+            description: Value of an http hook request header; supports `$VAR` interpolation.
+            examples:
+            - Bearer $MY_TOKEN
+            maxLength: 2000
+            type: string
+        propertyNames:
+          description: Name of an http hook request header.
+          examples:
+          - Authorization
+          maxLength: 128
+        title: Headers
+        type: object
+      allowedEnvVars:
+        default: []
+        items:
+          description: Environment variable an http hook is allowed to interpolate into headers.
+          examples:
+          - MY_TOKEN
+          pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+          title: Env var
+          type: string
+        title: Allowedenvvars
+        type: array
+    required:
+    - url
+    title: HttpHook
+    type: object
+  JsonValue: {}
+  MatcherGroup:
+    description: 'One `{matcher, hooks}` entry under an event: the handlers that run for matched subjects.'
+    properties:
+      matcher:
+        default: '*'
+        description: Pattern selecting which subjects an event's handlers run for, e.g. 'Write|Edit',
+          'Bash', or '*' for all.
+        examples:
+        - Write|Edit
+        - Bash
+        - '*'
+        maxLength: 200
+        minLength: 1
+        title: Hook matcher
+        type: string
+      hooks:
+        items:
+          discriminator:
+            mapping:
+              agent: '#/$defs/AgentHook'
+              command: '#/$defs/CommandHook'
+              http: '#/$defs/HttpHook'
+              mcp_tool: '#/$defs/McpToolHook'
+              prompt: '#/$defs/PromptHook'
+            propertyName: type
+          oneOf:
+          - $ref: '#/$defs/CommandHook'
+          - $ref: '#/$defs/HttpHook'
+          - $ref: '#/$defs/McpToolHook'
+          - $ref: '#/$defs/PromptHook'
+          - $ref: '#/$defs/AgentHook'
+        title: Hooks
+        type: array
+    required:
+    - hooks
+    title: MatcherGroup
+    type: object
+  McpToolHook:
+    description: Calls a tool on an already-connected MCP server.
+    properties:
+      timeout:
+        anyOf:
+        - description: Seconds the hook may run before it is killed. Defaults vary by type (command/http/mcp_tool
+            600, prompt 30, agent 60) and the docs set no maximum, so the cap is only an absurd-value
+            guard, not a product limit.
+          examples:
+          - 30
+          - 120
+          - 600
+          maximum: 86400
+          minimum: 1
+          title: Hook timeout
+          type: integer
+        - type: 'null'
+        default: null
+        title: Timeout
+      statusMessage:
+        anyOf:
+        - description: Text shown while the hook runs.
+          maxLength: 200
+          minLength: 1
+          title: Status message
+          type: string
+        - type: 'null'
+        default: null
+        title: Statusmessage
+      once:
+        default: false
+        title: Once
+        type: boolean
+      if:
+        anyOf:
+        - description: A single permission rule narrowing when the handler runs on tool events, e.g. 'Bash(git
+            *)' or 'Edit(*.ts)'; ignored on non-tool events.
+          examples:
+          - Bash(rm *)
+          - Edit(*.ts)
+          maxLength: 400
+          pattern: ^[A-Za-z][A-Za-z0-9_]*(\(.*\))?$
+          title: Hook condition
+          type: string
+        - type: 'null'
+        default: null
+        title: If
+      type:
+        const: mcp_tool
+        default: mcp_tool
+        title: Type
+        type: string
+      server:
+        description: An MCP server name; a raw name is slugified to one.
+        examples:
+        - playwright
+        title: MCP server
+        type: string
+      tool:
+        description: Name of the tool an mcp_tool hook calls on its server.
+        examples:
+        - security_scan
+        maxLength: 128
+        minLength: 1
+        title: MCP tool
+        type: string
+      input:
+        additionalProperties:
+          $ref: '#/$defs/JsonValue'
+        default: {}
+        title: Input
+        type: object
+    required:
+    - server
+    - tool
+    title: McpToolHook
+    type: object
+  ModelId:
+    description: Which model the agent runs on; `inherit` defers to the caller's model.
+    enum:
+    - inherit
+    - opus
+    - sonnet
+    - haiku
+    title: ModelId
+    type: string
+  PromptHook:
+    description: Single-turn LLM evaluation that allows or blocks the action.
+    properties:
+      timeout:
+        anyOf:
+        - description: Seconds the hook may run before it is killed. Defaults vary by type (command/http/mcp_tool
+            600, prompt 30, agent 60) and the docs set no maximum, so the cap is only an absurd-value
+            guard, not a product limit.
+          examples:
+          - 30
+          - 120
+          - 600
+          maximum: 86400
+          minimum: 1
+          title: Hook timeout
+          type: integer
+        - type: 'null'
+        default: null
+        title: Timeout
+      statusMessage:
+        anyOf:
+        - description: Text shown while the hook runs.
+          maxLength: 200
+          minLength: 1
+          title: Status message
+          type: string
+        - type: 'null'
+        default: null
+        title: Statusmessage
+      once:
+        default: false
+        title: Once
+        type: boolean
+      if:
+        anyOf:
+        - description: A single permission rule narrowing when the handler runs on tool events, e.g. 'Bash(git
+            *)' or 'Edit(*.ts)'; ignored on non-tool events.
+          examples:
+          - Bash(rm *)
+          - Edit(*.ts)
+          maxLength: 400
+          pattern: ^[A-Za-z][A-Za-z0-9_]*(\(.*\))?$
+          title: Hook condition
+          type: string
+        - type: 'null'
+        default: null
+        title: If
+      prompt:
+        description: Prompt a prompt or agent hook evaluates; `$ARGUMENTS` injects the input JSON.
+        examples:
+        - Verify all unit tests pass. $ARGUMENTS
+        maxLength: 8000
+        minLength: 1
+        title: Hook prompt
+        type: string
+      model:
+        anyOf:
+        - description: Model a prompt or agent hook evaluates with; omit for a fast default.
+          examples:
+          - haiku
+          maxLength: 64
+          minLength: 1
+          title: Hook model
+          type: string
+        - type: 'null'
+        default: null
+        title: Model
+      type:
+        const: prompt
+        default: prompt
+        title: Type
+        type: string
+      continueOnBlock:
+        default: false
+        title: Continueonblock
+        type: boolean
+    required:
+    - prompt
+    title: PromptHook
+    type: object
+  ShellKind:
+    description: Shell used for inline `` !`command` `` injection while the skill is active.
+    enum:
+    - bash
+    - powershell
+    title: ShellKind
+    type: string
+description: 'The YAML frontmatter of a `SKILL.md`, per the Claude Code skills reference.
+
+
+  Every field is optional — Claude Code supplies a default for each; only `description` is
+
+  recommended, so Claude knows when to load the skill. Unknown keys are ignored so frontmatter
+
+  written by a newer Claude Code never fails to parse. Hyphenated YAML keys (`allowed-tools`,
+
+  `disable-model-invocation`, …) bind to their snake_case fields by alias, and the
+
+  string-or-list fields accept either spelling on input.'
+properties:
+  name:
+    anyOf:
+    - description: Display name shown in skill listings; defaults to the directory name.
+      examples:
+      - api-conventions
+      - deploy
+      title: Skill name
+      type: string
+    - type: 'null'
+    default: null
+    title: Name
+  description:
+    anyOf:
+    - description: What the skill does and when to use it. Claude reads this to decide when to apply the
+        skill; combined with `when_to_use` it is truncated at 1,536 characters in the listing, so put
+        the key use case first.
+      examples:
+      - API design patterns for this codebase
+      title: Description
+      type: string
+    - type: 'null'
+    default: null
+    title: Description
+  when_to_use:
+    anyOf:
+    - description: Extra trigger context (phrases, example requests) appended to `description` in the
+        listing; counts toward the 1,536-character cap.
+      title: When to use
+      type: string
+    - type: 'null'
+    default: null
+    title: When To Use
+  argument-hint:
+    anyOf:
+    - description: Hint shown during autocomplete for the expected arguments.
+      examples:
+      - '[issue-number]'
+      - '[filename] [format]'
+      title: Argument hint
+      type: string
+    - type: 'null'
+    default: null
+    title: Argument-Hint
+  arguments:
+    default: []
+    items:
+      type: string
+    title: Arguments
+    type: array
+  disable-model-invocation:
+    default: false
+    title: Disable-Model-Invocation
+    type: boolean
+  user-invocable:
+    default: true
+    title: User-Invocable
+    type: boolean
+  allowed-tools:
+    items:
+      type: string
+    title: Allowed-Tools
+    type: array
+  disallowed-tools:
+    items:
+      type: string
+    title: Disallowed-Tools
+    type: array
+  model:
+    $ref: '#/$defs/ModelId'
+    default: inherit
+  effort:
+    anyOf:
+    - $ref: '#/$defs/AgentEffort'
+    - type: 'null'
+    default: null
+  context:
+    anyOf:
+    - $ref: '#/$defs/ForkContext'
+    - type: 'null'
+    default: null
+  agent:
+    anyOf:
+    - description: 'Which subagent type to use when `context: fork` is set.'
+      title: Subagent type
+      type: string
+    - type: 'null'
+    default: null
+    title: Agent
+  hooks:
+    anyOf:
+    - $ref: '#/$defs/HookConfig'
+    - type: 'null'
+    default: null
+  paths:
+    default: []
+    items:
+      type: string
+    title: Paths
+    type: array
+  shell:
+    $ref: '#/$defs/ShellKind'
+    default: bash
+title: SkillFrontmatter
+type: object

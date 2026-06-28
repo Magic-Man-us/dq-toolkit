@@ -3,6 +3,17 @@ name: resolve-doc-source
 description: Use when adding a documentation source to the dq doc pipeline or asking the best way to ingest a library or site's docs - e.g. 'add docs for X', 'what's the right recipe for <docs-url>', 'resolve doc source'. Resolves the optimal ingest strategy by measurement and adds the recipe to config/doc_sets.toml.
 context: fork
 agent: doc-source-resolver
+metadata:
+  - name: dq ingest pipeline
+    description: Resolves the optimal dq-ingest recipe for a doc source by measurement and writes the validated [[sets.ingest]] block to config/doc_sets.toml.
+  - name: dq-ingest
+    description: The ingest CLI (url / git / pkg / local) plus the normalize / validate / quality gates the resolution runs.
+  - author: magic-man
+  - tags:
+    - docs
+    - ingest
+    - recipe
+    - resolve
 ---
 
 # Resolve Doc Source

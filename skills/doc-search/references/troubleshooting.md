@@ -4,15 +4,8 @@ Use this file when doc search or deploy behavior looks wrong. For stale code-sea
 
 ## No Results
 
-Try this sequence:
-
-```
-mcp__plugin_dq-toolkit_dq__search("<query>", kind="doc", limit=5)
-mcp__plugin_dq-toolkit_dq__sources(kind="doc")   # confirm the set is loaded
-mcp__plugin_dq-toolkit_dq__manifest()            # list all sources
-```
-
-Then:
+Re-run the search, then `sources(kind="doc")` to confirm the set is loaded, then `manifest()`
+to list all sources (runnable in [examples/commands.md](../examples/commands.md)). Then:
 
 - Remove `site` filter and rerun.
 - Search identifiers separately.
@@ -26,16 +19,11 @@ Then:
 
 ## Stale Doc Records
 
-Repair the JSONL and rebuild (full workflow lives in the `resolve-doc-source` skill):
-
-```bash
-dq-ingest normalize data/<name>.jsonl -i
-dq-ingest validate data/<name>.jsonl
-dq-ingest quality data/<name>.jsonl --threshold 50 --fix
-dq-sql rebuild
-make deploy
-```
+Repair the JSONL and rebuild: `dq-ingest normalize` (in place), then `dq-ingest validate`, then
+`dq-ingest quality --threshold 50 --fix`, then `dq-sql rebuild`, then `make deploy`. The full
+workflow lives in the `resolve-doc-source` skill; the runnable sequence is in
+[examples/commands.md](../examples/commands.md).
 
 ## Validation
 
-`dq-ingest validate <file.jsonl>` reports per-record issues — `empty title`, `empty md_text`, `empty source_site`, `empty url`, or `missing anchor` (one line each). `dq-sql rebuild` itself does not field-check; it prints only the record count it loaded (and errors out on malformed JSON). So: fix the JSONL, re-run `dq-ingest validate`, then `dq-sql rebuild`.
+`dq-ingest validate <file.jsonl>` reports per-record issues - `empty title`, `empty md_text`, `empty source_site`, `empty url`, or `missing anchor` (one line each). `dq-sql rebuild` itself does not field-check; it prints only the record count it loaded (and errors out on malformed JSON). So: fix the JSONL, re-run `dq-ingest validate`, then `dq-sql rebuild`.

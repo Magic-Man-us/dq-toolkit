@@ -1,6 +1,7 @@
-//! The 11 read-only dq tools: their MCP input schemas and the dispatch that maps
-//! each call to one or more `dq-sql` invocations. Lexical (BM25) search only —
-//! the engine is the query authority; this layer is typed glue.
+//! The dq tools: their MCP input schemas and the dispatch that maps each call to one
+//! or more `dq-sql` invocations. Lexical (BM25) search only — the engine is the query
+//! authority; this layer is typed glue. All but `fetch` are read-only; `fetch` performs
+//! a guarded outbound request, and only to a URL already present as a doc record.
 
 use crate::dq::{self, EngineError};
 use serde_json::{json, Value};
@@ -278,6 +279,7 @@ pub fn call(name: &str, args: &Value) -> Result<Value, EngineError> {
     match name {
         "search" => tool_search(args),
         "get" => dq::run_with_note("get", &argv(vec![], vec![require_str(args, "url")?])),
+        "fetch" => dq::run_with_note("fetch", &argv(vec![], vec![require_str(args, "url")?])),
         "def" => dq::run_with_note("def", &argv(vec![], vec![require_str(args, "name")?])),
         "refs" => tool_refs(args),
         "explore" => tool_explore(args),
@@ -319,6 +321,15 @@ pub fn definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": { "url": { "type": "string", "minLength": 1, "description": "Resolvable record URL / file#Lstart-Lend handle" } },
+                "required": ["url"]
+            }
+        },
+        {
+            "name": "fetch",
+            "description": "Live-fetch the current text of a doc page — but ONLY a url that is already a record in the index (an indexed doc-set page). Use to refresh a record whose stored body is truncated or stale; the live page is cleaned to text. Refuses any url that is not an indexed doc record and any non-public/internal address. Not for discovering new pages: pass a url taken verbatim from a search/get hit.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "url": { "type": "string", "minLength": 1, "description": "Exact doc-record url (from a search/get hit) to re-fetch live" } },
                 "required": ["url"]
             }
         },
@@ -429,10 +440,10 @@ mod tests {
     }
 
     #[test]
-    fn definitions_expose_all_eleven_tools_with_schemas() {
+    fn definitions_expose_all_tools_with_schemas() {
         let defs = definitions();
         let tools = defs.as_array().expect("definitions is an array");
-        assert_eq!(tools.len(), 11);
+        assert_eq!(tools.len(), 12);
         for tool in tools {
             assert!(tool.get("name").and_then(Value::as_str).is_some());
             assert!(tool.get("description").and_then(Value::as_str).is_some());

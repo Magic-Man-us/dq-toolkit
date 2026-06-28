@@ -11,7 +11,7 @@ mcp__plugin_dq-toolkit_dq__search("plugin skills SKILL.md frontmatter", site="cl
 mcp__plugin_dq-toolkit_dq__sources(kind="doc")
 ```
 
-For a concept/intent query, put the salient identifiers in the query string — search is BM25
+For a concept/intent query, put the salient identifiers in the query string - search is BM25
 lexical, so it matches terms the docs contain, not paraphrases. Split a broad question into
 the specific names involved and search them separately.
 
@@ -27,4 +27,22 @@ mcp__plugin_dq-toolkit_dq__search("validators", site="pydantic", kind="doc", lim
 
 ```
 mcp__plugin_dq-toolkit_dq__get("<url from a truncated search hit>")
+```
+
+## No Results: Confirm The Set Is Loaded
+
+```
+mcp__plugin_dq-toolkit_dq__search("<query>", kind="doc", limit=5)
+mcp__plugin_dq-toolkit_dq__sources(kind="doc")   # confirm the set is loaded
+mcp__plugin_dq-toolkit_dq__manifest()            # list all sources
+```
+
+## Repair Stale Doc Records And Rebuild
+
+```bash
+dq-ingest normalize data/<name>.jsonl -i
+dq-ingest validate data/<name>.jsonl
+dq-ingest quality data/<name>.jsonl --threshold 50 --fix
+dq-sql rebuild
+make deploy
 ```

@@ -85,6 +85,7 @@ name = "dq-engine"
 version = "0.1.0"
 dependencies = [
  "regex",
+ "reqwest",
  "rmp-serde",
  "serde",
  "serde_json",

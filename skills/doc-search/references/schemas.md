@@ -1,88 +1,40 @@
 # Schemas
 
-Use this file when the exact output or storage shape matters.
+Use this file when the exact output or storage shape matters. The concrete shapes live in
+[examples/schemas.md](../examples/schemas.md); this file describes their fields.
 
 ## Search Output
 
-Every `search` hit is the same uniform record, for both code and docs. The envelope carries
-`total` (the full match count, before `limit`/`offset`) and a `note` (non-null when a queried
-source is stale).
+Every `search` hit is the same uniform record, for both code and docs: `repo`, `path`, `lang`,
+`signature` (the section heading), `url`, `snippet` (a match-centered ~2000-char excerpt),
+`truncated`, and `retrieve`. The envelope carries `total` (the full match count, before
+`limit`/`offset`) and a `note` (non-null when a queried source is stale). When a hit is
+`truncated`, call `get(url)` (or pass `full=true` to `search`) for the complete `body`; with
+`full=true` each hydrated hit gains a `body` field. See
+[examples/schemas.md](../examples/schemas.md).
 
-```json
-{
-  "results": [
-    {
-      "repo": "pydantic",
-      "path": "docs/concepts/models",
-      "lang": "md",
-      "signature": "Section heading",
-      "url": "https://docs.example.com/page#anchor",
-      "snippet": "Match-centered excerpt (~2000 chars)",
-      "truncated": true,
-      "retrieve": "get(\"https://docs.example.com/page#anchor\")"
-    }
-  ],
-  "total": 128,
-  "note": null
-}
-```
+## Sources / Manifest Output
 
-When a hit is `truncated`, call `get(url)` (or pass `full=true` to `search`) for the complete
-`body`; with `full=true` each hydrated hit gains a `body` field.
-
-## Sources / manifest output
-
-`sources` and `manifest` return one row per indexed doc set or code repo:
-
-```json
-{ "results": [{ "repo": "pydantic", "symbols": 4761 }], "note": null }
-```
-
-`schema` returns each table/view with its columns (the `symbols` table has 17, abbreviated here): `{ "results": [{ "type": "table", "name": "symbols", "columns": ["id", "repo", "path", "lang", "signature", "body"] }] }`.
+`sources` and `manifest` return one row per indexed doc set or code repo, each with `repo` and
+`symbols` (the record count), under the usual `results`/`note` envelope. `schema` returns each
+table/view with its `type`, `name`, and `columns` (the `symbols` table has 17 columns). See
+[examples/schemas.md](../examples/schemas.md).
 
 ## JSONL Record
 
-```json
-{
-  "title": "Section heading",
-  "anchor": "url-fragment",
-  "heading_level": 2,
-  "md_text": "Searchable body text",
-  "url": "https://full-canonical-url#anchor",
-  "page": "docs/page-name",
-  "source_site": "identifier",
-  "category": "docs"
-}
-```
-
-`category` is present on every record — a string (derived from the set's `category_prefix`/`origin_rules`) or `null` when unset. `DocRecord` fields default when deserialized, but validation should treat empty title, text, site, URL, or anchor as repair issues.
+A stored record carries `title`, `anchor`, `heading_level`, `md_text` (the searchable body),
+`url`, `page`, `source_site`, and `category`. `category` is present on every record - a string
+(derived from the set's `category_prefix`/`origin_rules`) or `null` when unset. `DocRecord`
+fields default when deserialized, but validation should treat empty title, text, site, URL, or
+anchor as repair issues. See [examples/schemas.md](../examples/schemas.md).
 
 ## Config Shape
 
-```toml
-[[sets]]
-name = "library-name"
-display_name = "Library Display Name"
-description = "One-line summary shown in the catalog"
-tags = ["python"]
-data_dir = "data"
-jsonl_files = ["library.jsonl"]
-category_prefix = "docs/"
-
-[[sets.origin_rules]]
-prefix = "docs/"
-value = "docs"
-description = "User-facing documentation"
-
-# One ingest recipe per output JSONL — how the set is (re)populated by refresh.
-[[sets.ingest]]
-kind = "git"                                    # git | url | pkg | local
-location = "https://github.com/owner/library.git"
-docs_path = "docs"
-output = "library.jsonl"
-site = "library-name"
-base_url = "https://library.example.com"
-```
+A `[[sets]]` entry declares `name`, `display_name`, `description`, `tags`, `data_dir`,
+`jsonl_files`, and `category_prefix`; each `[[sets.origin_rules]]` carries `prefix`, `value`,
+and `description`; each `[[sets.ingest]]` recipe (one per output JSONL) carries `kind`
+(`git` | `url` | `pkg` | `local`), `location`, `docs_path`, `output`, `site`, and `base_url`.
+The full shape is in [examples/schemas.md](../examples/schemas.md).
 
 Filter behavior:
 

@@ -36,4 +36,4 @@ sqlite3 "$DB" "SELECT s.repo, s.path, snippet(symbols_fts,1,'[',']','…',12) FR
 
 ## CLI parity
 
-`dq-sql search|def|refs|grep|ast|manifest|sources|schema` answer the same questions (add `--json` for machine output; default is an aligned table). `dq-sql export [--out f]` / `dq-sql import f` round-trip the DB through type-tagged JSONL.
+`dq-sql search|get|fetch|def|refs|grep|ast|manifest|sources|schema` answer the same questions (add `--json` for machine output; default is an aligned table). `fetch` live-fetches a doc page, but only a url already indexed as a doc record. `dq-sql export [--out f]` / `dq-sql import f` round-trip the DB through type-tagged JSONL.

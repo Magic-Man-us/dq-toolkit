@@ -8,17 +8,17 @@ Use this file when modifying dq-toolkit internals.
 |-------|------|-----------|
 | `dq-engine` | Shared types: `DocRecord`, `doc_sets` TOML parser, untrusted-recipe validation. | `src/models.rs`, `src/doc_sets.rs`, `src/validate.rs` |
 | `dq-ingest` | Ingestion, parsers, JSONL repair. | `src/main.rs`, `src/commands/*`, `src/parsers/*` |
-| `dq-scan` | tree-sitter extraction library (`index_repo` → in-memory `Shard`) + `rawsearch` (grep/ast) + `dq-scan` clone-cache sync binary. | `src/lib.rs`, `src/extract*.rs`, `src/bin/dq-scan.rs` |
+| `dq-scan` | tree-sitter extraction library (`index_repo` -> in-memory `Shard`) + `rawsearch` (grep/ast) + `dq-scan` clone-cache sync binary. | `src/lib.rs`, `src/extract*.rs`, `src/bin/dq-scan.rs` |
 | `dq-sql` | SQLite index + `dq-sql` CLI. Backend engine the MCP server shells to. | `src/bin/dq-sql.rs`, `src/db.rs`, `src/query.rs` |
-| `dq` (MCP) | dq-mcp stdio JSON-RPC server — the agent's query surface. Shells to `dq-sql` for all queries. | `crates/dq-mcp` |
+| `dq` (MCP) | dq-mcp stdio JSON-RPC server - the agent's query surface. Shells to `dq-sql` for all queries. | `crates/dq-mcp` |
 
 ## Data Flow
 
 1. `dq-scan refresh` clones/pulls GitHub repos into `~/.cache/dq/repos`.
 2. `dq-sql index [--root <dir>] [--repo <dir>]` walks the clone cache with tree-sitter, extracts symbols, and upserts them into `code.db` as `kind='code'` rows.
 3. `dq-ingest` fetches and normalizes docs into `data/*.jsonl`. `dq-sql rebuild` loads those into `code.db` as `kind='doc'` rows.
-4. The `dq` MCP server exposes the index through 11 typed tools — `search`, `get`, `def`, `refs`, `explore`, `get_many`, `grep`, `ast`, `manifest`, `sources`, `schema`. Agents call these tools; the MCP shells to `dq-sql` internally.
-5. `dq-sql` reads `code.db` directly (engine only — not the agent-facing surface).
+4. The `dq` MCP server exposes the index through 12 typed tools - `search`, `get`, `fetch`, `def`, `refs`, `explore`, `get_many`, `grep`, `ast`, `manifest`, `sources`, `schema`. Agents call these tools; the MCP shells to `dq-sql` internally.
+5. `dq-sql` reads `code.db` directly (engine only - not the agent-facing surface).
 
 The SessionStart hook runs `dq-sql index --repo <active>` to keep the current working tree indexed at its live state (not clone-cache HEAD).
 

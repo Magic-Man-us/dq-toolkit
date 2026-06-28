@@ -5,7 +5,7 @@ MCP tool and SQLite details for repo-wide code search (see [SKILL.md](../SKILL.m
 ## MCP Tools (agent surface)
 
 The agent queries the dq index through these MCP tools. `dq-sql` is the backend engine the
-MCP shells to — not something the agent calls directly.
+MCP shells to - not something the agent calls directly.
 
 | Intent | MCP tool |
 |--------|----------|
@@ -16,32 +16,16 @@ MCP shells to — not something the agent calls directly.
 | Find references / callers | `mcp__plugin_dq-toolkit_dq__refs(name, site?, context?)` |
 | Definition(s) + references in one call | `mcp__plugin_dq-toolkit_dq__explore(name, site?, max_refs?, context?)` |
 | Regex over raw source | `mcp__plugin_dq-toolkit_dq__grep(pattern, lang?, site?)` |
-| Structural (tree-sitter) | `mcp__plugin_dq-toolkit_dq__ast(query, lang, site?)` — `lang` required |
+| Structural (tree-sitter) | `mcp__plugin_dq-toolkit_dq__ast(query, lang, site?)` - `lang` required |
 | List indexed repos | `mcp__plugin_dq-toolkit_dq__manifest()` |
 | List sources by kind | `mcp__plugin_dq-toolkit_dq__sources(kind?)` |
 | Inspect DB schema | `mcp__plugin_dq-toolkit_dq__schema()` |
 
-Typical flow:
-
-```
-search("index_repo Shard", kind="code")      # find candidates
-def("index_repo")                            # go to definition
-refs("DocRecord", site="dq-toolkit")         # find callers
-get(url)                                     # full body when truncated=true
-```
-
-Use `grep` or `ast` only when symbol/body search is not enough.
+A typical flow is `search` (find candidates), then `def` (go to definition), then `refs` (find callers), then `get(url)` (full body when `truncated=true`). Runnable patterns are in [examples/commands.md](../examples/commands.md). Use `grep` or `ast` only when symbol/body search is not enough.
 
 ## Refreshing the Index
 
-Run **`dq-scan refresh && dq-sql index`** to rebuild:
-
-```bash
-dq-scan refresh              # sync GitHub clone cache (clone/pull)
-dq-sql index                 # scan clone cache into code.db (HEAD-gated)
-dq-sql index --repo <dir>    # index one working-tree repo, bypassing HEAD gate
-dq-sql rebuild               # repopulate both code and docs
-```
+`dq-scan refresh` syncs the GitHub clone cache (clone/pull); `dq-sql index` scans that cache into `code.db` (HEAD-gated); `dq-sql index --repo <dir>` indexes one working-tree repo, bypassing the HEAD gate; `dq-sql rebuild` repopulates both code and docs. Runnable forms are in [examples/commands.md](../examples/commands.md).
 
 The SessionStart hook runs `dq-sql index --repo <active>` automatically when a session opens in a GitHub repo.
 
@@ -62,11 +46,4 @@ Human views: `v_symbols`, `v_defs`, `v_def_refs`, `v_repos`.
 
 ## Troubleshooting
 
-Stale or missing results — run `dq-scan refresh && dq-sql index` or rebuild manually:
-
-```bash
-dq-sql index --repo <current-repo>
-dq-scan refresh && dq-sql index
-```
-
-The SQLite DB is a derived cache — rebuild with `dq-sql index` or `dq-sql rebuild` rather than hand-editing rows.
+Stale or missing results: run `dq-scan refresh && dq-sql index`, or rebuild manually with `dq-sql index --repo <current-repo>` (runnable forms in [examples/commands.md](../examples/commands.md)). The SQLite DB is a derived cache - rebuild with `dq-sql index` or `dq-sql rebuild` rather than hand-editing rows.

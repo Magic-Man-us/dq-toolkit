@@ -1,9 +1,10 @@
 //! dq MCP server — a stdio JSON-RPC surface over the `dq-sql` engine.
 //!
 //! Reads newline-delimited JSON-RPC messages on stdin, dispatches `initialize` /
-//! `tools/list` / `tools/call` (+ `ping`), and writes responses on stdout. The 11
-//! read-only query tools each shell to `dq-sql`; see [`tools`]. No HTTP, no async
-//! runtime — `serde_json` is the only dependency.
+//! `tools/list` / `tools/call` (+ `ping`), and writes responses on stdout. The 12
+//! query tools each shell to `dq-sql` (all read-only except `fetch`, which makes a
+//! guarded outbound request to an already-indexed doc url); see [`tools`]. No HTTP
+//! client, no async runtime — `serde_json` is the only dependency.
 
 mod dq;
 mod tools;
@@ -17,10 +18,11 @@ const PROTOCOL_VERSION: &str = "2024-11-05";
 
 const INSTRUCTIONS: &str = "dq is a local code+docs index. `search` runs BM25 full-text over \
 symbols and docs (kind='code'|'doc' to scope, site=<repo/set> to filter); `get` fetches a \
-record's full body by url; `def`/`refs` are go-to-definition and find-references; `grep`/`ast` \
-are regex and tree-sitter search over raw source; `manifest`/`sources` list indexed repos and \
-doc sets; `schema` inspects the store. Every result carries a `note` when a queried source is \
-stale — relay it.";
+record's full body by url; `fetch` re-fetches a doc record's live page (only a url already in \
+the index, for a truncated or stale stored body); `def`/`refs` are go-to-definition and \
+find-references; `grep`/`ast` are regex and tree-sitter search over raw source; \
+`manifest`/`sources` list indexed repos and doc sets; `schema` inspects the store. Every \
+result carries a `note` when a queried source is stale — relay it.";
 
 fn main() {
     let stdin = io::stdin();
@@ -156,7 +158,7 @@ mod tests {
     #[test]
     fn tools_list_returns_the_full_set() {
         let resp = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
-        assert_eq!(resp["result"]["tools"].as_array().unwrap().len(), 11);
+        assert_eq!(resp["result"]["tools"].as_array().unwrap().len(), 12);
     }
 
     #[test]

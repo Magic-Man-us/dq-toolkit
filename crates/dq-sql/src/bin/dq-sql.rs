@@ -19,6 +19,7 @@ fn main() {
         "refs" => cmd_refs(&args[1..], json),
         "search" => cmd_search(&args[1..], json),
         "get" => cmd_get(&args[1..], json),
+        "fetch" => cmd_fetch(&args[1..], json),
         "grep" => cmd_grep(&args[1..], json),
         "ast" => cmd_ast(&args[1..], json),
         "export" => cmd_export(&args[1..]),
@@ -349,6 +350,44 @@ fn cmd_get(args: &[String], json: bool) {
     output(json, &["repo", "path", "body"], &json_rows, &table_rows);
 }
 
+/// Live-fetch a doc page — but only a URL that is already a record in the index. A code
+/// record's url is a `file#Lstart-Lend` handle, never http(s), so requiring both an
+/// http(s) scheme and an exact store hit restricts fetches to indexed doc-set URLs. The
+/// SSRF guard (private/loopback/link-local refusal, redirect re-validation) lives in the
+/// engine fetch. Returns the live page cleaned to text, for refreshing a truncated or
+/// stale indexed body.
+fn cmd_fetch(args: &[String], json: bool) {
+    let url = positional_args(args)
+        .into_iter()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    if url.is_empty() {
+        eprintln!("usage: dq-sql fetch <url>");
+        std::process::exit(1);
+    }
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        eprintln!("fetch: refused — not an http(s) URL: {url}");
+        std::process::exit(1);
+    }
+    let conn = open_db();
+    let recs = query_or_exit(query::get(&conn, &url), "fetch");
+    if recs.is_empty() {
+        eprintln!("fetch: refused — {url} is not a record in the dq index");
+        std::process::exit(1);
+    }
+    let body = match dq_engine::fetch::fetch_clean(&url) {
+        Ok(body) => body,
+        Err(e) => {
+            eprintln!("fetch: {e}");
+            std::process::exit(1);
+        }
+    };
+    let json_rows = vec![serde_json::json!({ "url": url, "body": body })];
+    let table_rows = vec![vec![url.clone(), body.clone()]];
+    output(json, &["url", "body"], &json_rows, &table_rows);
+}
+
 // helper: is this token the VALUE of a preceding flag (so it's not part of the query)
 /// The positional (non-flag) tokens. Known value-flags are consumed with their value
 /// and boolean flags dropped, all by index — so a query/pattern token that starts with
@@ -614,6 +653,8 @@ fn usage() {
         "  dq-sql rebuild [--docs-root <dir>]  Repopulate code (clones) AND docs (data/*.jsonl)"
     );
     eprintln!("  dq-sql search <q> [--site r] [--kind code|doc] [-k n] [--offset n] [--json]");
+    eprintln!("  dq-sql get <url> [--json]      Fetch a record's full body by url");
+    eprintln!("  dq-sql fetch <url> [--json]    Live-fetch a doc page (only a url already indexed as a doc record)");
     eprintln!("  dq-sql def <name> [--json]");
     eprintln!("  dq-sql refs <name> [--site r] [--context] [--json]");
     eprintln!("  dq-sql grep <regex> [--lang L] [--site r] [-k n] [--json]");

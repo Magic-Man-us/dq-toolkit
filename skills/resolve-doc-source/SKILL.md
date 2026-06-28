@@ -17,3 +17,11 @@ The resolution methodology and the exact JSON output shape are in your agent
 system prompt. If no source was given above, return `{"error": "no source provided"}`.
 
 Once it finishes, the caller runs `make refresh` to ingest and index the new set.
+
+## References
+
+- [references/recipes.md](references/recipes.md) - the `[[sets.ingest]]` shape, the four ingest kinds, url_style, and the base_url rule
+- [references/resolution.md](references/resolution.md) - finding candidates, the sample-ingest + audit rubric, the lessons
+- [references/quality-gates.md](references/quality-gates.md) - normalize, validate, quality, refresh, and the apply sequence
+- [examples/recipes.md](examples/recipes.md) - a concrete recipe block per kind (url / git / pkg / local)
+- [examples/commands.md](examples/commands.md) - candidate discovery, sample-ingest, gate, refresh sequences

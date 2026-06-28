@@ -42,6 +42,8 @@ Call `mcp__plugin_dq-toolkit_dq__manifest()` for the indexed repos and their sym
 ## References
 
 - [references/code-search.md](references/code-search.md) - Full MCP tool table, refresh commands, SQLite schema, troubleshooting
+- [references/investigation.md](references/investigation.md) - Locate/index a target, commit & change analysis, bug/risk hunting, upstream/downstream tracing
 - [references/architecture.md](references/architecture.md) - Crate roles and data flow, for modifying dq-toolkit internals
-- [examples/commands.md](examples/commands.md) - Concrete tool-call patterns
+- [examples/commands.md](examples/commands.md) - Single-symbol tool-call patterns
+- [examples/investigation.md](examples/investigation.md) - Index a target, review commits, trace a data path, find risk
 

@@ -6,7 +6,7 @@
 """Single source of truth for the dq MCP tool prefix, with a codemod and a drift gate.
 
 Claude Code names a plugin MCP server's tools `mcp__plugin_<plugin>_<server>__<tool>`
-(observed live: `mcp__plugin_dq-toolkit_dq__explore`). Those names are sprayed across
+(observed live: `mcp__plugin_dq-toolkit_dq__explore_symbol`). Those names are sprayed across
 agents/ and skills/ as plain text. This script derives the one true prefix from
 .claude-plugin/plugin.json so it is never hand-maintained, then either checks for
 drift or rewrites every reference to match.

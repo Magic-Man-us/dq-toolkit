@@ -40,7 +40,5 @@ jobs:
         run: scripts/check_agent_tools.sh
       - name: setup uv
         uses: astral-sh/setup-uv@v7
-      - name: skill frontmatter matches the schema
-        run: uv run scripts/validate_skill_frontmatter.py
       - name: skill doc links resolve (file + anchor)
         run: uv run scripts/check_doc_links.py

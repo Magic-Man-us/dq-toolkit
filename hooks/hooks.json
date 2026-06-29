@@ -29,21 +29,9 @@
         ]
       }
     ],
-    "SubagentStart": [
-      {
-        "matcher": "research|code-research",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/usage-subagent-start.sh",
-            "timeout": 5
-          }
-        ]
-      }
-    ],
     "PostToolUse": [
       {
-        "matcher": "mcp__plugin_dq-toolkit_dq__",
+        "matcher": "mcp__plugin_dq-toolkit_dq__.*",
         "hooks": [
           {
             "type": "command",
@@ -55,7 +43,7 @@
     ],
     "SubagentStop": [
       {
-        "matcher": "research|code-research",
+        "matcher": ".*",
         "hooks": [
           {
             "type": "command",

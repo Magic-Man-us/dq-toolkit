@@ -1,6 +1,7 @@
 ---
 name: code-search
 description: Find, trace, or investigate code across local or GitHub repos through the dq index - where a symbol is defined, who references it, an existing pattern to reuse, what changed in recent commits, whether a change is risky, or how data flows upstream/downstream. Returns cited findings (file#Lstart-Lend, commit SHA). For third-party library docs use doc-search; to refresh the index run `dq-scan refresh && dq-sql index`.
+when_to_use: 'Triggers on "where is X defined", "who calls Y", "find an example of Z", "what changed in <file> or <commit>", "is this change safe", "where does this data flow from or to".'
 metadata:
   - name: dq index
     description: The dq MCP index is the primary surface - it spans every indexed repo and returns whole symbol bodies with exact file#Lstart-Lend locations. Use it before grepping or reading whole files.

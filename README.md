@@ -1,6 +1,6 @@
 # dq-toolkit
 
-Local-first **documentation and code search** for Claude Code. It indexes curated library docs and your own source code into a single SQLite store, then exposes both to the agent through the **dq MCP server** (a typed surface over the `dq-sql` engine) — no network egress, runs locally.
+Local-first **documentation and code search** for Claude Code. It indexes curated library docs and your own source code into a single SQLite store, then exposes both to the agent through the **dq MCP server** (a typed surface over the `dq-sql` engine). Search runs offline against the local store; only ingest/refresh and the opt-in `fetch_doc_page` touch the network.
 
 ## Tools
 
@@ -94,6 +94,26 @@ the agent reads it through the MCP tools, which shell to the `dq-sql` engine.
 **Code:** `dq-scan refresh` clones/pulls your GitHub repos into `~/.cache/dq/repos`. `dq-sql index` walks that cache with tree-sitter, extracts symbols, and writes them into `code.db` as `kind='code'` rows. The SessionStart hook also runs `dq-sql index --repo <active>` so the active repo's working tree is indexed at its live state.
 
 **Docs:** `dq-ingest` fetches and normalizes documentation into `data/*.jsonl`. [config/doc_sets.toml](config/doc_sets.toml) groups those files into named sets. `dq-sql rebuild` loads them into `code.db` as `kind='doc'` rows.
+
+### Query path
+
+```mermaid
+flowchart LR
+    Q["doc / code question"] --> SK{"doc-search /<br/>code-search skill"}
+    SK -->|"quick lookup"| INLINE["dq tools inline<br/>~6 ms"]
+    SK -->|"heavy / multi-step"| SUB["research / code-research<br/>subagent · own context"]
+    INLINE --> MCP["dq MCP"]
+    SUB --> MCP
+    MCP -->|"dq-sql … --json"| ENG["dq-sql engine"]
+    ENG -->|"SQL + FTS5"| DB[("code.db")]
+    DB -.->|"results"| MCP -.-> ANS["cited answer"]
+
+    style SK fill:#9b59b6,color:#fff
+    style MCP fill:#2ecc71,color:#fff
+    style DB fill:#e74c3c,color:#fff
+```
+
+A doc/code skill routes by size: a quick lookup calls the dq tools **inline** (~6 ms); heavy multi-step research forks a `research`/`code-research` subagent that does the churn on its own context and returns a tight cited answer. Both read through the same MCP → `dq-sql` → store path.
 
 ## Unified Store (code + docs)
 
@@ -211,15 +231,14 @@ dq-toolkit/
 ├── data/
 │   └── *.jsonl                # Curated documentation records
 ├── bin/
-│   └── dq-{scan,sql,mcp}      # Compiled binaries (gitignored)
+│   └── dq-{scan,sql,mcp,ingest}  # Compiled binaries (gitignored; built on install)
 ├── hooks/
-│   └── hooks.json             # SessionStart hooks (index active repo, inject catalogs)
-├── scripts/
-│   ├── code-index.sh          # SessionStart: report code.db status
-│   └── doc-catalog.sh         # SessionStart: list installed doc sets
+│   └── hooks.json             # SessionStart (build, index, catalog) + usage tracking (PostToolUse/SubagentStop)
+├── scripts/                   # Hook scripts (ensure-binaries, launch-mcp, code-index, doc-catalog, usage-*) + dev/CI helpers
 ├── skills/
-│   ├── doc-search/            # Library/API doc lookup (dq MCP tools)
-│   └── code-search/           # Repo-wide code navigation (dq MCP tools)
+│   ├── doc-search/            # Library/API doc lookup
+│   ├── code-search/           # Repo-wide code navigation
+│   └── resolve-doc-source/    # Add a doc set by measured ingest
 ├── agents/
 │   ├── dq-research.md             # research: cited doc/code retrieval from the dq index
 │   ├── dq-code-research.md        # code-research: investigate a repo (commits, bugs, upstream/downstream)

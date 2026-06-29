@@ -5,20 +5,20 @@ Use this file when the exact output or storage shape matters. The concrete shape
 
 ## Search Output
 
-Every `search` hit is the same uniform record, for both code and docs: `repo`, `path`, `lang`,
+Every `search_index` hit is the same uniform record, for both code and docs: `repo`, `path`, `lang`,
 `signature` (the section heading), `url`, `snippet` (a match-centered ~2000-char excerpt),
 `truncated`, and `retrieve`. The envelope carries `total` (the full match count, before
 `limit`/`offset`) and a `note` (non-null when a queried source is stale). When a hit is
-`truncated`, call `get(url)` (or pass `full=true` to `search`) for the complete `body`; with
-`full=true` each hydrated hit gains a `body` field. `get(url)` returns the stored body;
-`fetch(url)` returns the same record's live page re-fetched and cleaned to text (for an
+`truncated`, call `get_record(url)` (or pass `full=true` to `search_index`) for the complete `body`; with
+`full=true` each hydrated hit gains a `body` field. `get_record(url)` returns the stored body;
+`fetch_doc_page(url)` returns the same record's live page re-fetched and cleaned to text (for an
 indexed doc url whose stored body is stale or truncated). See
 [examples/schemas.md](../examples/schemas.md).
 
 ## Sources / Manifest Output
 
-`sources` and `manifest` return one row per indexed doc set or code repo, each with `repo` and
-`symbols` (the record count), under the usual `results`/`note` envelope. `schema` returns each
+`list_sources` and `list_repos` return one row per indexed doc set or code repo, each with `repo` and
+`symbols` (the record count), under the usual `results`/`note` envelope. `inspect_schema` returns each
 table/view with its `type`, `name`, and `columns` (the `symbols` table has 17 columns). See
 [examples/schemas.md](../examples/schemas.md).
 

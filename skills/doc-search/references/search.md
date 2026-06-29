@@ -5,12 +5,12 @@ MCP tool details for documentation search (see [SKILL.md](../SKILL.md)).
 ## MCP Tools (agent surface)
 
 The agent queries the dq doc index through these MCP tools (the `dq-sql` backend is what
-the MCP shells to, not a surface the agent calls directly): `search(query, site?, kind="doc",
-category?, limit?, offset?, full?, max_chars?)`, `get(url)` for a record's complete body,
-`sources(kind="doc")` to list installed doc sets, and `manifest()`. Runnable call patterns
+the MCP shells to, not a surface the agent calls directly): `search_index(query, site?, kind="doc",
+category?, limit?, offset?, full?, max_chars?)`, `get_record(url)` for a record's complete body,
+`list_sources(kind="doc")` to list installed doc sets, and `list_repos()`. Runnable call patterns
 are in [examples/commands.md](../examples/commands.md).
 
-Filter with `site` (a doc set name from `manifest`) and `kind="doc"` to scope to
+Filter with `site` (a doc set name from `list_repos`) and `kind="doc"` to scope to
 documentation only.
 
 ## Query Strategy
@@ -27,8 +27,8 @@ Make queries implementation-shaped:
 
 Prefer two targeted searches over one broad search.
 
-Use `site` to scope to a known set. Discover available sets with `manifest()` or
-`sources(kind="doc")`.
+Use `site` to scope to a known set. Discover available sets with `list_repos()` or
+`list_sources(kind="doc")`.
 
 ## Search Semantics
 
@@ -40,7 +40,7 @@ Porter stemming (so "validators" matches "validate"). Punctuation - including `_
 `-` - separates tokens; there is no custom tokenizer.
 
 If results are weak, search important identifiers separately. If a hit is `truncated`, call
-`mcp__plugin_dq-toolkit_dq__get(url)` for the full stored body. If that stored body is itself
-truncated or looks stale, `mcp__plugin_dq-toolkit_dq__fetch(url)` re-fetches the record's
+`mcp__plugin_dq-toolkit_dq__get_record(url)` for the full stored body. If that stored body is itself
+truncated or looks stale, `mcp__plugin_dq-toolkit_dq__fetch_doc_page(url)` re-fetches the record's
 **live** page (cleaned to text) - but only a url already in the index, taken verbatim from a
 hit; it refuses any non-record url and any non-public address.

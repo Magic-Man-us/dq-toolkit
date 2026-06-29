@@ -4,7 +4,7 @@ Use this file when doc search or deploy behavior looks wrong. For stale code-sea
 
 ## No Results
 
-Re-run the search, then `sources(kind="doc")` to confirm the set is loaded, then `manifest()`
+Re-run the search, then `list_sources(kind="doc")` to confirm the set is loaded, then `list_repos()`
 to list all sources (runnable in [examples/commands.md](../examples/commands.md)). Then:
 
 - Remove `site` filter and rerun.
@@ -13,7 +13,7 @@ to list all sources (runnable in [examples/commands.md](../examples/commands.md)
 
 ## Missing Doc Set
 
-- Check `mcp__plugin_dq-toolkit_dq__sources(kind="doc")` to confirm the set is in `code.db`.
+- Check `mcp__plugin_dq-toolkit_dq__list_sources(kind="doc")` to confirm the set is in `code.db`.
 - Run `dq-sql rebuild` to reload all doc sets from `data/*.jsonl`.
 - If the JSONL is missing, run the `resolve-doc-source` skill to re-ingest.
 

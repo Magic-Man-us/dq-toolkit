@@ -26,24 +26,24 @@ gh pr diff <n>                              # a pull request, no clone needed
 ## Check a changed signature for broken callers
 
 ```
-mcp__plugin_dq-toolkit_dq__explore("parse_config", context=True)   # def + body + callers
-mcp__plugin_dq-toolkit_dq__refs("parse_config", context=True)      # each call-site source line
+mcp__plugin_dq-toolkit_dq__explore_symbol("parse_config", context=True)   # def + body + callers
+mcp__plugin_dq-toolkit_dq__find_references("parse_config", context=True)      # each call-site source line
 ```
 
-Read the new signature in the definition, then read each caller's source line from `refs` and
+Read the new signature in the definition, then read each caller's source line from `find_references` and
 flag any that still pass the old argument shape.
 
 ## Trace a data path hop by hop
 
 ```
-mcp__plugin_dq-toolkit_dq__def("RequestContext")                   # where the type is defined
-mcp__plugin_dq-toolkit_dq__refs("RequestContext", context=True)    # who constructs / receives it
-mcp__plugin_dq-toolkit_dq__grep("RequestContext", lang="rust")     # raw occurrences the index may miss
+mcp__plugin_dq-toolkit_dq__goto_definition("RequestContext")                   # where the type is defined
+mcp__plugin_dq-toolkit_dq__find_references("RequestContext", context=True)    # who constructs / receives it
+mcp__plugin_dq-toolkit_dq__grep_source("RequestContext", lang="rust")     # raw occurrences the index may miss
 ```
 
 ## Find risk in raw source
 
 ```
-mcp__plugin_dq-toolkit_dq__grep("unwrap\\(\\)", lang="rust", site="dq-toolkit")
-mcp__plugin_dq-toolkit_dq__ast("(call_expression function: (identifier) @f)", lang="rust")
+mcp__plugin_dq-toolkit_dq__grep_source("unwrap\\(\\)", lang="rust", site="dq-toolkit")
+mcp__plugin_dq-toolkit_dq__ast_query("(call_expression function: (identifier) @f)", lang="rust")
 ```

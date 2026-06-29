@@ -1,16 +1,16 @@
 //! The dq tools: their MCP input schemas and the dispatch that maps each call to one
 //! or more `dq-sql` invocations. Lexical (BM25) search only — the engine is the query
-//! authority; this layer is typed glue. All but `fetch` are read-only; `fetch` performs
+//! authority; this layer is typed glue. All but `fetch_doc_page` are read-only; `fetch_doc_page` performs
 //! a guarded outbound request, and only to a URL already present as a doc record.
 
 use crate::dq::{self, EngineError};
 use serde_json::{json, Value};
 
-/// Ceiling on the cumulative body bytes a single composed call (e.g. `get_many`) may
+/// Ceiling on the cumulative body bytes a single composed call (e.g. `get_records`) may
 /// return, so a long url list can't compose an unbounded result the parent must buffer.
 const MAX_COMPOSED_BYTES: usize = 8_000_000;
 
-/// Hard cap on `get_many`'s url-list length, mirrored in its input schema's `maxItems`.
+/// Hard cap on `get_records`'s url-list length, mirrored in its input schema's `maxItems`.
 const MAX_GET_MANY_URLS: usize = 100;
 
 fn str_arg(args: &Value, key: &str) -> Option<String> {
@@ -59,7 +59,7 @@ fn body_of_first(record: &Value) -> Option<&str> {
 }
 
 /// Resolve each truncated hit's full body inline, so `search(full=true)` needs no
-/// follow-up `get`. One `get` per truncated hit; non-truncated hits already carry
+/// follow-up `get_record`. One `get_record` per truncated hit; non-truncated hits already carry
 /// their complete content. With `max_chars`, an over-cap body is marked and the hit
 /// stays `truncated`.
 fn hydrate_full(value: &mut Value, max_chars: Option<i64>) -> Result<(), EngineError> {
@@ -130,7 +130,7 @@ fn tool_refs(args: &Value) -> Result<Value, EngineError> {
 }
 
 /// def + get-per-def + refs in one call: each definition hydrated with its full
-/// body (the def-lookup `kind` preserved, which `get`'s record drops), plus the
+/// body (the def-lookup `kind` preserved, which `get_record`'s record drops), plus the
 /// references (capped by `max_refs`; `total_references` always reports the true count).
 fn tool_explore(args: &Value) -> Result<Value, EngineError> {
     let name = require_str(args, "name")?;
@@ -277,18 +277,18 @@ fn tool_sources(args: &Value) -> Result<Value, EngineError> {
 /// Dispatch a `tools/call` to its engine query (or composed sequence).
 pub fn call(name: &str, args: &Value) -> Result<Value, EngineError> {
     match name {
-        "search" => tool_search(args),
-        "get" => dq::run_with_note("get", &argv(vec![], vec![require_str(args, "url")?])),
-        "fetch" => dq::run_with_note("fetch", &argv(vec![], vec![require_str(args, "url")?])),
-        "def" => dq::run_with_note("def", &argv(vec![], vec![require_str(args, "name")?])),
-        "refs" => tool_refs(args),
-        "explore" => tool_explore(args),
-        "get_many" => tool_get_many(args),
-        "grep" => tool_grep(args),
-        "ast" => tool_ast(args),
-        "manifest" => dq::run_with_note("manifest", &[]),
-        "sources" => tool_sources(args),
-        "schema" => dq::run_with_note("schema", &[]),
+        "search_index" => tool_search(args),
+        "get_record" => dq::run_with_note("get", &argv(vec![], vec![require_str(args, "url")?])),
+        "fetch_doc_page" => dq::run_with_note("fetch", &argv(vec![], vec![require_str(args, "url")?])),
+        "goto_definition" => dq::run_with_note("def", &argv(vec![], vec![require_str(args, "name")?])),
+        "find_references" => tool_refs(args),
+        "explore_symbol" => tool_explore(args),
+        "get_records" => tool_get_many(args),
+        "grep_source" => tool_grep(args),
+        "ast_query" => tool_ast(args),
+        "list_repos" => dq::run_with_note("manifest", &[]),
+        "list_sources" => tool_sources(args),
+        "inspect_schema" => dq::run_with_note("schema", &[]),
         other => Err(EngineError(format!("unknown tool: {other}"))),
     }
 }
@@ -298,8 +298,8 @@ pub fn definitions() -> Value {
     let optional_site = || json!({ "type": "string", "description": "Limit to one repo/doc set" });
     json!([
         {
-            "name": "search",
-            "description": "Full-text search (BM25) over indexed symbols and docs. kind='code'|'doc' scopes; site filters to one repo/doc set; category filters docs by llms.txt section. limit/offset paginate (offset skips leading matches); `total` reports the full match count regardless of limit/offset. Pass full=true to get each truncated hit's complete `body` inline (no follow-up `get`); otherwise, if a hit's `truncated` is true, call `get` with its url. With full=true, max_chars caps each fetched body (capped hits keep truncated=true).",
+            "name": "search_index",
+            "description": "Full-text search (BM25) over indexed symbols and docs. kind='code'|'doc' scopes; site filters to one repo/doc set; category filters docs by llms.txt section. limit/offset paginate (offset skips leading matches); `total` reports the full match count regardless of limit/offset. Pass full=true to get each truncated hit's complete `body` inline (no follow-up `get_record`); otherwise, if a hit's `truncated` is true, call `get_record` with its url. With full=true, max_chars caps each fetched body (capped hits keep truncated=true).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -316,7 +316,7 @@ pub fn definitions() -> Value {
             }
         },
         {
-            "name": "get",
+            "name": "get_record",
             "description": "Fetch the complete body of a record by its exact url (from a search hit).",
             "inputSchema": {
                 "type": "object",
@@ -325,7 +325,7 @@ pub fn definitions() -> Value {
             }
         },
         {
-            "name": "fetch",
+            "name": "fetch_doc_page",
             "description": "Live-fetch the current text of a doc page — but ONLY a url that is already a record in the index (an indexed doc-set page). Use to refresh a record whose stored body is truncated or stale; the live page is cleaned to text. Refuses any url that is not an indexed doc record and any non-public/internal address. Not for discovering new pages: pass a url taken verbatim from a search/get hit.",
             "inputSchema": {
                 "type": "object",
@@ -334,7 +334,7 @@ pub fn definitions() -> Value {
             }
         },
         {
-            "name": "def",
+            "name": "goto_definition",
             "description": "Go to a symbol's definition(s) by exact name.",
             "inputSchema": {
                 "type": "object",
@@ -343,7 +343,7 @@ pub fn definitions() -> Value {
             }
         },
         {
-            "name": "refs",
+            "name": "find_references",
             "description": "Find references/callers of a symbol by exact name; site scopes to one repo. context=true reads each call-site's source line into `text` (one file read per referenced file).",
             "inputSchema": {
                 "type": "object",
@@ -356,7 +356,7 @@ pub fn definitions() -> Value {
             }
         },
         {
-            "name": "explore",
+            "name": "explore_symbol",
             "description": "Trace a symbol in one call: its definition(s) with full body (kind preserved) plus references — what def + get-per-def + refs would give. site scopes the reference search. max_refs caps returned references (total_references always reports the true count); null = all. context=true reads each reference's call-site source line into `text`.",
             "inputSchema": {
                 "type": "object",
@@ -370,7 +370,7 @@ pub fn definitions() -> Value {
             }
         },
         {
-            "name": "get_many",
+            "name": "get_records",
             "description": "Fetch the complete bodies of several records by url in one call; returns one results envelope with every fetched record. max_chars caps each body (longer bodies truncated with a marker); omit for no cap.",
             "inputSchema": {
                 "type": "object",
@@ -382,7 +382,7 @@ pub fn definitions() -> Value {
             }
         },
         {
-            "name": "grep",
+            "name": "grep_source",
             "description": "Regex search over raw source files; lang and site narrow the scope.",
             "inputSchema": {
                 "type": "object",
@@ -395,7 +395,7 @@ pub fn definitions() -> Value {
             }
         },
         {
-            "name": "ast",
+            "name": "ast_query",
             "description": "Tree-sitter structural search over raw source. lang is required (python|rust|typescript|go).",
             "inputSchema": {
                 "type": "object",
@@ -408,12 +408,12 @@ pub fn definitions() -> Value {
             }
         },
         {
-            "name": "manifest",
+            "name": "list_repos",
             "description": "List indexed code repos with their symbol counts.",
             "inputSchema": { "type": "object", "properties": {} }
         },
         {
-            "name": "sources",
+            "name": "list_sources",
             "description": "List indexed sources. kind='doc' lists doc sets, 'code' lists repos; omit for all.",
             "inputSchema": {
                 "type": "object",
@@ -421,7 +421,7 @@ pub fn definitions() -> Value {
             }
         },
         {
-            "name": "schema",
+            "name": "inspect_schema",
             "description": "Inspect the dq store: tables, views, and their columns.",
             "inputSchema": { "type": "object", "properties": {} }
         }
@@ -458,7 +458,7 @@ mod tests {
 
     #[test]
     fn required_arg_missing_is_an_error() {
-        // `get` needs a url; absent → error before any engine call.
-        assert!(call("get", &json!({})).is_err());
+        // `get_record` needs a url; absent → error before any engine call.
+        assert!(call("get_record", &json!({})).is_err());
     }
 }

@@ -9,19 +9,19 @@ MCP shells to - not something the agent calls directly.
 
 | Intent | MCP tool |
 |--------|----------|
-| Full-text over symbols/docs | `mcp__plugin_dq-toolkit_dq__search(query, kind?, site?, category?, limit?, offset?, full?, max_chars?)` |
-| Fetch full record body | `mcp__plugin_dq-toolkit_dq__get(url)` |
-| Fetch several bodies at once | `mcp__plugin_dq-toolkit_dq__get_many(urls, max_chars?)` |
-| Go to definition | `mcp__plugin_dq-toolkit_dq__def(name)` |
-| Find references / callers | `mcp__plugin_dq-toolkit_dq__refs(name, site?, context?)` |
-| Definition(s) + references in one call | `mcp__plugin_dq-toolkit_dq__explore(name, site?, max_refs?, context?)` |
-| Regex over raw source | `mcp__plugin_dq-toolkit_dq__grep(pattern, lang?, site?)` |
-| Structural (tree-sitter) | `mcp__plugin_dq-toolkit_dq__ast(query, lang, site?)` - `lang` required |
-| List indexed repos | `mcp__plugin_dq-toolkit_dq__manifest()` |
-| List sources by kind | `mcp__plugin_dq-toolkit_dq__sources(kind?)` |
-| Inspect DB schema | `mcp__plugin_dq-toolkit_dq__schema()` |
+| Full-text over symbols/docs | `mcp__plugin_dq-toolkit_dq__search_index(query, kind?, site?, category?, limit?, offset?, full?, max_chars?)` |
+| Fetch full record body | `mcp__plugin_dq-toolkit_dq__get_record(url)` |
+| Fetch several bodies at once | `mcp__plugin_dq-toolkit_dq__get_records(urls, max_chars?)` |
+| Go to definition | `mcp__plugin_dq-toolkit_dq__goto_definition(name)` |
+| Find references / callers | `mcp__plugin_dq-toolkit_dq__find_references(name, site?, context?)` |
+| Definition(s) + references in one call | `mcp__plugin_dq-toolkit_dq__explore_symbol(name, site?, max_refs?, context?)` |
+| Regex over raw source | `mcp__plugin_dq-toolkit_dq__grep_source(pattern, lang?, site?)` |
+| Structural (tree-sitter) | `mcp__plugin_dq-toolkit_dq__ast_query(query, lang, site?)` - `lang` required |
+| List indexed repos | `mcp__plugin_dq-toolkit_dq__list_repos()` |
+| List sources by kind | `mcp__plugin_dq-toolkit_dq__list_sources(kind?)` |
+| Inspect DB schema | `mcp__plugin_dq-toolkit_dq__inspect_schema()` |
 
-A typical flow is `search` (find candidates), then `def` (go to definition), then `refs` (find callers), then `get(url)` (full body when `truncated=true`). Runnable patterns are in [examples/commands.md](../examples/commands.md). Use `grep` or `ast` only when symbol/body search is not enough.
+A typical flow is `search_index` (find candidates), then `goto_definition` (go to definition), then `find_references` (find callers), then `get_record(url)` (full body when `truncated=true`). Runnable patterns are in [examples/commands.md](../examples/commands.md). Use `grep_source` or `ast_query` only when symbol/body search is not enough.
 
 ## Refreshing the Index
 
@@ -31,15 +31,15 @@ The SessionStart hook runs `dq-sql index --repo <active>` automatically when a s
 
 ## SQLite Tables
 
-Run `mcp__plugin_dq-toolkit_dq__schema()` before writing direct SQL against the DB.
+Run `mcp__plugin_dq-toolkit_dq__inspect_schema()` before writing direct SQL against the DB.
 
 | Table | Purpose |
 |-------|---------|
-| `sources` | Registry per indexed repo or doc set. `kind` = `code` or `doc`. |
+| `list_sources` | Registry per indexed repo or doc set. `kind` = `code` or `doc`. |
 | `symbols` | One row per indexed code symbol or doc record. |
 | `symbols_fts` | FTS5 over symbol signature and body. |
 | `defs` | Definition locations. |
-| `refs` | Name occurrence locations. |
+| `find_references` | Name occurrence locations. |
 | `edges` | Symbol relationships: `inherits`, `contains`. |
 
 Human views: `v_symbols`, `v_defs`, `v_def_refs`, `v_repos`.

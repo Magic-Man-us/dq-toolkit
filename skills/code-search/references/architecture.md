@@ -17,7 +17,7 @@ Use this file when modifying dq-toolkit internals.
 1. `dq-scan refresh` clones/pulls GitHub repos into `~/.cache/dq/repos`.
 2. `dq-sql index [--root <dir>] [--repo <dir>]` walks the clone cache with tree-sitter, extracts symbols, and upserts them into `code.db` as `kind='code'` rows.
 3. `dq-ingest` fetches and normalizes docs into `data/*.jsonl`. `dq-sql rebuild` loads those into `code.db` as `kind='doc'` rows.
-4. The `dq` MCP server exposes the index through 12 typed tools - `search`, `get`, `fetch`, `def`, `refs`, `explore`, `get_many`, `grep`, `ast`, `manifest`, `sources`, `schema`. Agents call these tools; the MCP shells to `dq-sql` internally.
+4. The `dq` MCP server exposes the index through 12 typed tools - `search_index`, `get_record`, `fetch_doc_page`, `goto_definition`, `find_references`, `explore_symbol`, `get_records`, `grep_source`, `ast_query`, `list_repos`, `list_sources`, `inspect_schema`. Agents call these tools; the MCP shells to `dq-sql` internally.
 5. `dq-sql` reads `code.db` directly (engine only - not the agent-facing surface).
 
 The SessionStart hook runs `dq-sql index --repo <active>` to keep the current working tree indexed at its live state (not clone-cache HEAD).

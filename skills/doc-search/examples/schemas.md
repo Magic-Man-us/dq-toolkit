@@ -15,7 +15,7 @@ Concrete output and storage shapes referenced by [references/schemas.md](../refe
       "url": "https://docs.example.com/page#anchor",
       "snippet": "Match-centered excerpt (~2000 chars)",
       "truncated": true,
-      "retrieve": "get(\"https://docs.example.com/page#anchor\")"
+      "retrieve": "get_record(\"https://docs.example.com/page#anchor\")"
     }
   ],
   "total": 128,

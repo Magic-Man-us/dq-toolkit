@@ -5,26 +5,26 @@ Use these when a concrete tool-call pattern is needed.
 ## Symbol Search & Navigation
 
 ```
-mcp__plugin_dq-toolkit_dq__search("index_repo Shard", kind="code", limit=5)
-mcp__plugin_dq-toolkit_dq__def("index_repo")
-mcp__plugin_dq-toolkit_dq__refs("DocRecord", site="dq-toolkit")
-mcp__plugin_dq-toolkit_dq__get("<url from a truncated search hit>")
+mcp__plugin_dq-toolkit_dq__search_index("index_repo Shard", kind="code", limit=5)
+mcp__plugin_dq-toolkit_dq__goto_definition("index_repo")
+mcp__plugin_dq-toolkit_dq__find_references("DocRecord", site="dq-toolkit")
+mcp__plugin_dq-toolkit_dq__get_record("<url from a truncated search hit>")
 ```
 
 ## Raw Search
 
 ```
-mcp__plugin_dq-toolkit_dq__grep("struct .*Config", lang="rust", site="dq-toolkit")
-mcp__plugin_dq-toolkit_dq__ast("(function_item name: (identifier) @name)", lang="rust", site="dq-toolkit")
+mcp__plugin_dq-toolkit_dq__grep_source("struct .*Config", lang="rust", site="dq-toolkit")
+mcp__plugin_dq-toolkit_dq__ast_query("(function_item name: (identifier) @name)", lang="rust", site="dq-toolkit")
 ```
 
 ## Discovery & Schema
 
 ```
-mcp__plugin_dq-toolkit_dq__schema()
-mcp__plugin_dq-toolkit_dq__manifest()
-mcp__plugin_dq-toolkit_dq__sources(kind="code")
-mcp__plugin_dq-toolkit_dq__search("BM25 index", site="dq-toolkit")
+mcp__plugin_dq-toolkit_dq__inspect_schema()
+mcp__plugin_dq-toolkit_dq__list_repos()
+mcp__plugin_dq-toolkit_dq__list_sources(kind="code")
+mcp__plugin_dq-toolkit_dq__search_index("BM25 index", site="dq-toolkit")
 ```
 
 ## Refresh

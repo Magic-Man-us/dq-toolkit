@@ -29,12 +29,12 @@ agent system prompt. If no question was given above, ask what to look up.
 
 The key calls:
 
-- `mcp__plugin_dq-toolkit_dq__search(query, kind="doc", site?, category?, limit?, offset?, full?, max_chars?)` - ranked hits, each with a match-centered `snippet`, a `truncated` flag, and a `url`; `offset` pages deeper and `total` reports the full match count. Ranking is BM25 full-text (lexical only - no semantic/vector mode).
-- Pass `full=True` to get each truncated hit's complete `body` inline; otherwise, if a hit's `truncated` is true, call `mcp__plugin_dq-toolkit_dq__get(url)` for the full body. To pull several bodies at once, `mcp__plugin_dq-toolkit_dq__get_many(urls)`.
-- `get(url)` returns the *stored* body; when that record looks stale or its stored body is itself truncated, `mcp__plugin_dq-toolkit_dq__fetch(url)` re-fetches that page's **live** text (cleaned to readable form). Only a url already in the index (paste it verbatim from a hit) - it refuses non-record and non-public addresses, and won't discover new pages.
-- `mcp__plugin_dq-toolkit_dq__sources(kind="doc")` - list installed doc sets.
+- `mcp__plugin_dq-toolkit_dq__search_index(query, kind="doc", site?, category?, limit?, offset?, full?, max_chars?)` - ranked hits, each with a match-centered `snippet`, a `truncated` flag, and a `url`; `offset` pages deeper and `total` reports the full match count. Ranking is BM25 full-text (lexical only - no semantic/vector mode).
+- Pass `full=True` to get each truncated hit's complete `body` inline; otherwise, if a hit's `truncated` is true, call `mcp__plugin_dq-toolkit_dq__get_record(url)` for the full body. To pull several bodies at once, `mcp__plugin_dq-toolkit_dq__get_records(urls)`.
+- `get_record(url)` returns the *stored* body; when that record looks stale or its stored body is itself truncated, `mcp__plugin_dq-toolkit_dq__fetch_doc_page(url)` re-fetches that page's **live** text (cleaned to readable form). Only a url already in the index (paste it verbatim from a hit) - it refuses non-record and non-public addresses, and won't discover new pages.
+- `mcp__plugin_dq-toolkit_dq__list_sources(kind="doc")` - list installed doc sets.
 
-Every tool carries a `note` (the doc tools wrap a `results` array; `search` also adds `total`).
+Every tool carries a `note` (the doc tools wrap a `results` array; `search_index` also adds `total`).
 Relay `note` to the user when present - it signals a stale source (e.g. "dq index may be stale -
 pydantic (47d ago); refresh with `dq-scan refresh && dq-sql index`").
 
@@ -44,7 +44,7 @@ Scope with `site` (a doc set) or `kind="doc"`.
 ## Discipline
 
 - Never guess a third-party API/config/behavior, and never WebFetch when dq has the set - dq returns the exact, cited text. If dq genuinely lacks it, say so (then the web is a fair fallback).
-- Don't hard-code the installed set list; `mcp__plugin_dq-toolkit_dq__sources(kind="doc")` (or `manifest`) is the source of truth.
+- Don't hard-code the installed set list; `mcp__plugin_dq-toolkit_dq__list_sources(kind="doc")` (or `list_repos`) is the source of truth.
 
 ## Boundaries
 

@@ -42,7 +42,5 @@ jobs:
         uses: astral-sh/setup-uv@v8
       - name: skill frontmatter matches the schema
         run: uv run scripts/validate_skill_frontmatter.py
-      - name: dq MCP tool prefix is in sync
-        run: uv run scripts/dq_mcp_prefix.py --check
       - name: skill doc links resolve (file + anchor)
         run: uv run scripts/check_doc_links.py

@@ -29,9 +29,8 @@ case "$atype" in
   *) label="${atype:-research}" ;;
 esac
 
-msg="${label}: ${calls} dq call$([ "$calls" = 1 ] || echo s) · ${human} returned"
+msg="${label} · ${calls} call$([ "$calls" = 1 ] || echo s) · ${human}"
 [ -n "$dur" ] && msg="${msg} · ${dur}s"
-msg="${msg} (on its own context, not your main thread)"
 
 rm -f "$bytes_file" "$t0_file"
 log="${XDG_CACHE_HOME:-$HOME/.cache}/dq/usage.log"

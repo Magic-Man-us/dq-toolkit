@@ -9,6 +9,7 @@ command -v jq >/dev/null 2>&1 || exit 0
 input=$(cat)
 agent=$(printf '%s' "$input" | jq -r '.agent_id // empty')
 atype=$(printf '%s' "$input" | jq -r '.agent_type // empty')
+transcript=$(printf '%s' "$input" | jq -r '.transcript_path // empty')
 [ -n "$agent" ] || exit 0
 
 dir="${TMPDIR:-/tmp}/dq-usage"
@@ -31,6 +32,17 @@ esac
 
 msg="${label} · ${calls} call$([ "$calls" = 1 ] || echo s) · ${human}"
 [ -n "$dur" ] && msg="${msg} · ${dur}s"
+
+# Cost: the subagent's peak context footprint — the tokens the research actually cost.
+# Usage repeats per stream event and context is re-read each turn, so summing inflates;
+# the max single-request total is the honest footprint (~ the reported subagent_tokens).
+tokens=""
+if [ -n "$transcript" ] && [ -f "$transcript" ]; then
+  tokens=$(jq -s '[.[]|(.message.usage // .usage)|select(.!=null)|(.cache_read_input_tokens//0)+(.cache_creation_input_tokens//0)+(.input_tokens//0)+(.output_tokens//0)]|max//0' "$transcript" 2>/dev/null)
+fi
+if [ -n "$tokens" ] && [ "$tokens" -gt 0 ] 2>/dev/null; then
+  msg="${msg} · $(awk -v t="$tokens" 'BEGIN{ if (t>=1000) printf "~%.1fk tokens", t/1000; else printf "%d tokens", t }')"
+fi
 
 rm -f "$bytes_file" "$t0_file"
 log="${XDG_CACHE_HOME:-$HOME/.cache}/dq/usage.log"

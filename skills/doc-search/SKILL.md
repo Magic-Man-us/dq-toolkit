@@ -1,8 +1,6 @@
 ---
 name: doc-search
 description: Answer library/API/config/behavior questions from the dq MCP tools - installed doc sets, offline, cited - instead of memory or the web. Use when you are about to write or explain code that calls a third-party library or tool, or to confirm an API signature, config option, or documented behavior. To search your own source code use code-search; to add a doc set use resolve-doc-source.
-context: fork
-agent: research
 metadata:
   - name: dq doc index
     description: Installed doc sets searchable offline in code.db (kind='doc'); returns exact, cited library/API/config text instead of memory or the web.
@@ -18,12 +16,26 @@ metadata:
 
 # Doc Search
 
-Answer this library/API/config/behavior question from the dq doc index: **$ARGUMENTS**
+Answer library/API/config/behavior questions from the dq doc index - installed doc sets, offline,
+cited - not from memory and not by fetching the web.
 
-Search the installed doc sets (offline, cited), retrieve full records (not just snippets), and
-return the exact answer with its citation. Never guess an API or fetch the web when dq has the
-set; if the index genuinely lacks it, say so. The query method and output contract are in your
-agent system prompt. If no question was given above, ask what to look up.
+## Route by size: inline for a lookup, subagent for research
+
+dq recall is milliseconds and a fork costs ~10k tokens of setup, so match the path to the job:
+
+- **A single value, or a couple of lookups** (one signature, one config key, "does X exist") -
+  call the dq tools **inline** (below) and answer directly. A 200k window absorbs this; don't pay
+  a subagent for one lookup.
+- **Multi-step research** - comparing options across sets, reading many full records, anything
+  that would pull tens of thousands of tokens of docs into context - dispatch the
+  `dq-toolkit:research` agent:
+
+  > Agent(subagent_type "dq-toolkit:research", "<the question>")
+
+  It does the searching on its own context and returns a tight, cited answer. Several independent
+  questions -> one `research` agent each in a single message; you synthesize the results.
+
+Never guess an API or fetch the web when dq has the set; if the index genuinely lacks it, say so.
 
 ## The dq tools
 

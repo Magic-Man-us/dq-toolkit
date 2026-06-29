@@ -1,8 +1,6 @@
 ---
-context: fork
 name: code-search
 description: Find, trace, or investigate code across local or GitHub repos through the dq index - where a symbol is defined, who references it, an existing pattern to reuse, what changed in recent commits, whether a change is risky, or how data flows upstream/downstream. Returns cited findings (file#Lstart-Lend, commit SHA). For third-party library docs use doc-search; to refresh the index run `dq-scan refresh && dq-sql index`.
-agent: code-research
 metadata:
   - name: dq index
     description: The dq MCP index is the primary surface - it spans every indexed repo and returns whole symbol bodies with exact file#Lstart-Lend locations. Use it before grepping or reading whole files.
@@ -19,14 +17,24 @@ metadata:
 
 # Code Search
 
-Find, trace, or investigate code for this request: **$ARGUMENTS**
+Find, trace, or investigate code through the dq index - it spans every indexed repo and returns
+whole symbol bodies with exact `file#Lstart-Lend` locations. Use it before grepping or reading
+whole files.
 
-The dq MCP index is the primary surface - it spans every indexed repo and returns whole symbol
-bodies with exact `file#Lstart-Lend` locations. Use it before grepping or reading whole files.
-The full method - locating and indexing a local or GitHub target, tracing callers/callees,
-reading commits and diffs, flagging risky changes - is in your agent system prompt. Return tight,
-cited findings. If no request was given above, ask for the symbol, file, repo, or change to
-investigate.
+## Route by size: inline for a lookup, subagent for an investigation
+
+dq recall is milliseconds and a fork costs ~10k tokens of setup, so match the path to the job:
+
+- **"Where is X / who calls X", a single trace, or a pattern to reuse** - call the dq tools
+  **inline** (below) and answer directly. A 200k window absorbs this; don't pay a subagent for it.
+- **A real investigation** - tracing a feature across many files, reading many full bodies,
+  auditing a repo or a range of commits, anything that pulls tens of thousands of tokens of code
+  into context - dispatch the `dq-toolkit:code-research` agent:
+
+  > Agent(subagent_type "dq-toolkit:code-research", "<what to investigate>")
+
+  It does the churn on its own context and returns tight, cited findings. Several independent
+  investigations -> one agent each in a single message.
 
 ## The dq tools
 

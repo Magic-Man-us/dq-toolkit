@@ -39,7 +39,7 @@ jobs:
       - name: agent prompts teach every dq-mcp tool
         run: scripts/check_agent_tools.sh
       - name: setup uv
-        uses: astral-sh/setup-uv@v8
+        uses: astral-sh/setup-uv@v5
       - name: skill frontmatter matches the schema
         run: uv run scripts/validate_skill_frontmatter.py
       - name: skill doc links resolve (file + anchor)

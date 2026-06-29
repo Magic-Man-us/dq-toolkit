@@ -1,6 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "dq-toolkit",
+  "version": "0.1.0",
   "description": "Local code + documentation search — one SQLite store (code.db) over your repos and library docs, queried by Claude through the dq-sql CLI (SQLite FTS5 with porter stemming)",
   "author": {
     "name": "magicman"

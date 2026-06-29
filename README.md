@@ -16,35 +16,40 @@ The agent queries through the **dq MCP tools**; `dq-sql` is the engine they shel
 
 ## Install
 
-Use it as a standalone CLI, as a Claude Code plugin, or both — the plugin just wraps the same binaries.
-
-**Standalone (CLI):** build from source (needs a recent stable Rust toolchain):
-
-```bash
-git clone <this-repo> dq-toolkit && cd dq-toolkit
-make plugin                 # builds dq-scan, dq-sql, dq-mcp, dq-ingest into bin/
-export PATH="$PWD/bin:$PATH"
-dq-sql rebuild              # populate the index from config/doc_sets.toml + data/
-dq-sql search "your query" --kind doc -k 5
-```
-
-`dq-sql` resolves the doc root from `--docs-root`, then `$DQ_DOCS_ROOT`, then `$CLAUDE_PLUGIN_ROOT`, then the current directory — so running from the checkout just works.
-
-**As a Claude Code plugin** — one line (macOS/Linux; needs `claude`, `cargo`, `git`):
+Install as a Claude Code plugin in one line (macOS/Linux; needs `claude`, `cargo`, `git`):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Magic-Man-us/dq-toolkit/main/install.sh | bash
 ```
 
-[install.sh](install.sh) adds the marketplace, installs the plugin, validates it, and prints these steps. (While the repo is private the `curl` needs auth — collaborators can `git clone … && ./install.sh`, or run `claude plugin marketplace add Magic-Man-us/dq-toolkit && claude plugin install dq-toolkit@dq-toolkit` directly.) Then:
+[install.sh](install.sh) adds the marketplace, installs the plugin, and validates. While the repo is private the `curl` needs auth, so collaborators run the two steps it wraps directly:
 
-1. Start Claude Code in any repo. A SessionStart hook builds the binaries for your platform in the background (`cargo` required; ~a minute, watch `~/.cache/dq/build.log`).
-2. Run `/reload-plugins` once the build finishes.
-3. Ask a doc or code question — *"signature of `model_validate` in pydantic", "where is `open` defined"* — and Claude answers from the offline index, cited. The `doc-search`, `code-search`, and `resolve-doc-source` skills trigger automatically; add a doc set with `/resolve-doc-source <library-or-url>`.
+```bash
+claude plugin marketplace add Magic-Man-us/dq-toolkit
+claude plugin install dq-toolkit@dq-toolkit
+```
 
-The repo is private, so the command works for collaborators now and for everyone once it's public. Updates: `claude plugin update dq-toolkit@dq-toolkit` (the next session rebuilds if the source changed).
+Then:
 
-For local dev, `make plugin && make deploy` builds into `bin/` and syncs to the cache; the launcher prefers the data-dir binaries, falls back to `bin/`.
+1. Start Claude Code in any repo. A SessionStart hook builds the binaries in the background (`cargo` required; ~1 min, log at `~/.cache/dq/build.log`).
+2. Run `/reload-plugins` when the build finishes.
+3. Ask a doc or code question, e.g. *"signature of `model_validate` in pydantic"*, *"where is `open` defined"*. The `doc-search`, `code-search`, and `resolve-doc-source` skills trigger automatically; add a doc set with `/resolve-doc-source <library-or-url>`.
+
+Update with `claude plugin update dq-toolkit@dq-toolkit`; the next session rebuilds if the source changed.
+
+### Standalone CLI (without the plugin)
+
+Build the binaries from source (needs a recent stable Rust toolchain):
+
+```bash
+git clone <this-repo> dq-toolkit && cd dq-toolkit
+make plugin                 # build dq-scan, dq-sql, dq-mcp, dq-ingest into bin/
+export PATH="$PWD/bin:$PATH"
+dq-sql rebuild              # populate the index from config/doc_sets.toml + data/
+dq-sql search "your query" --kind doc -k 5
+```
+
+`dq-sql` finds the doc root from `--docs-root`, then `$DQ_DOCS_ROOT`, then `$CLAUDE_PLUGIN_ROOT`, then the current directory. For local dev, `make plugin && make deploy` builds into `bin/` and syncs to the cache (the launcher prefers the data-dir binaries, else `bin/`).
 
 ## How It Works
 
@@ -117,9 +122,9 @@ A doc/code skill routes by size: a quick lookup calls the dq tools **inline** (~
 
 ## Unified Store (code + docs)
 
-`~/.local/share/dq/code.db` is one SQLite + FTS5 store holding **both** code symbols (`kind='code'`) and documentation records (`kind='doc'`). The agent queries it through the dq MCP tools (`search_index`, `get_record`, `fetch_doc_page`, `goto_definition`, `find_references`, `explore_symbol`, `get_records`, `grep_source`, `ast_query`, `list_repos`, `list_sources`, `inspect_schema`); each maps to the matching `dq-sql` subcommand (e.g. `search_index` → `dq-sql search`) and returns its JSON. `fetch_doc_page` is the one non-read-only tool — it live-fetches a doc page, but only a url already present in the index. The MCP server (`dq-mcp`) is a stdio JSON-RPC surface over the engine — `serde`/`serde_json` its only dependencies.
+`~/.local/share/dq/code.db` is one SQLite + FTS5 store holding **both** code symbols (`kind='code'`) and documentation records (`kind='doc'`). The agent queries it through the dq MCP tools (`search_index`, `get_record`, `fetch_doc_page`, `goto_definition`, `find_references`, `explore_symbol`, `get_records`, `grep_source`, `ast_query`, `list_repos`, `list_sources`, `inspect_schema`); each maps to the matching `dq-sql` subcommand (e.g. `search_index` → `dq-sql search`) and returns its JSON. `fetch_doc_page` is the one non-read-only tool: it live-fetches a doc page, but only a url already present in the index. The MCP server (`dq-mcp`) is a stdio JSON-RPC surface over the engine; `serde`/`serde_json` are its only dependencies.
 
-`dq-sql index` extracts symbols with tree-sitter; the store keeps the **full structure** (not just text): `symbol_kind`, `container`/scope, line range, and a `meta` JSON of params/returns/decorators/async — plus a relationship graph in `edges` (`inherits`, `contains`). Private source bodies live under `~/.local/share/dq`, never in this repo.
+`dq-sql index` extracts symbols with tree-sitter; the store keeps the **full structure** (not just text): `symbol_kind`, `container`/scope, line range, and a `meta` JSON of params/returns/decorators/async, plus a relationship graph in `edges` (`inherits`, `contains`). Private source bodies live under `~/.local/share/dq`, never in this repo.
 
 Search uses FTS5 with porter stemming (so "validators" matches "validate"), ranks `signature`/title matches above body mentions, and falls back from strict AND to OR when a multi-word query would otherwise return nothing.
 
@@ -130,7 +135,7 @@ Search uses FTS5 with porter stemming (so "validators" matches "validate"), rank
 | `sources` | Registry of every doc set and code repo (`kind` = `doc` or `code`). `repos` is a read-only view of `kind='code'` rows. |
 | `symbols` | One row per code symbol or doc section (FTS-searchable; structured columns for code) |
 | `symbols_fts` | FTS5 over `signature` and `body` (porter-stemmed; a record's title is stored in `signature`) |
-| `edges` | Symbol relationships — `inherits`, `contains` |
+| `edges` | Symbol relationships: `inherits`, `contains` |
 | `defs` / `refs` | Definition and reference locations |
 
 The DB is a derived cache. Build/refresh:
@@ -146,7 +151,7 @@ dq-scan refresh && dq-sql index   # full code refresh (clone cache + index)
 
 ### Self-heal
 
-`code.db` self-heals to the current schema. If only derived objects drift (the FTS table, indexes, views, triggers — e.g. a tokenizer change), `dq-sql` recreates just those and rebuilds `symbols_fts` from the existing `symbols` table in place — no re-clone, no re-index. Only a base-table change (or a foreign DB) triggers a full wipe-and-repopulate.
+`code.db` self-heals to the current schema. If only derived objects drift (the FTS table, indexes, views, triggers, e.g. a tokenizer change), `dq-sql` recreates just those and rebuilds `symbols_fts` from the existing `symbols` table in place: no re-clone, no re-index. Only a base-table change (or a foreign DB) triggers a full wipe-and-repopulate.
 
 ### Trust model
 
@@ -154,7 +159,7 @@ Ingestion treats recipes ([config/doc_sets.toml](config/doc_sets.toml)) and the 
 point at as untrusted. Recipe fields are validated at the parse boundary
 ([crates/dq-engine/src/validate.rs](crates/dq-engine/src/validate.rs)): git targets are
 scheme-allowlisted and rejected if option-like, `docs_path` can't traverse, package names are
-charset-constrained — and every git/tool subprocess runs as an argv array with a `--`
+charset-constrained, and every git/tool subprocess runs as an argv array with a `--`
 end-of-options marker. HTTP fetches are `http(s)`-only and blocked from loopback/internal
 addresses, on the initial URL and every redirect. The query path is read-only: the MCP shells
 to `dq-sql` with bound SQL parameters, and indexed text reaches the agent as data.
@@ -180,7 +185,7 @@ dq-sql grep "struct .*Config" --lang rust --site dq-toolkit --json
 
 ### As a Claude Code plugin
 
-The plugin works automatically — start a session and the `doc-search`, `code-search`, and `resolve-doc-source` skills are available. `doc-search`/`code-search` answer quick lookups by calling the dq tools inline, and dispatch a forked `research`/`code-research` subagent only for heavy multi-step work; `resolve-doc-source` always runs as a forked `doc-source-resolver` agent. `dq-scan refresh && dq-sql index` refreshes the code index.
+The plugin works automatically: start a session and the `doc-search`, `code-search`, and `resolve-doc-source` skills are available. `doc-search`/`code-search` answer quick lookups by calling the dq tools inline, and dispatch a forked `research`/`code-research` subagent only for heavy multi-step work; `resolve-doc-source` always runs as a forked `doc-source-resolver` agent. `dq-scan refresh && dq-sql index` refreshes the code index.
 
 ## Development
 
@@ -225,7 +230,7 @@ dq-toolkit/
 │   ├── dq-scan/       # tree-sitter extraction lib + dq-scan clone-cache binary
 │   ├── dq-sql/        # SQLite index + query engine (dq-sql CLI, behind the MCP)
 │   ├── dq-ingest/     # Ingestion pipeline (fetch, parse, normalize)
-│   └── dq-mcp/        # dq MCP server (stdio JSON-RPC) — the agent's typed query surface
+│   └── dq-mcp/        # dq MCP server (stdio JSON-RPC), the agent's typed query surface
 ├── config/
 │   └── doc_sets.toml          # Doc set registry (name, JSONL files, metadata)
 ├── data/

@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# Ensure the dq binaries in the plugin data dir match the current Rust source — build them
-# if missing or if the source fingerprint changed. This is the single source of truth for
-# "are the binaries current", called from two places: the SessionStart pre-warm (async, so
-# the first call doesn't wait) and launch-mcp.sh (blocking, so a respawned MCP server always
-# runs current code rather than a stale on-disk binary). A lock serializes concurrent
-# callers so the build never runs twice. Throttled: nice + ionice, half the cores.
-#
-# Exit 0 when the binaries are present and current (or were just built); non-zero only when
-# they can't be built (no cargo) and none already exist.
+# Build the dq binaries if missing or the source fingerprint changed — the one place that
+# decides "are they current". Called from the SessionStart pre-warm and from launch-mcp.sh
+# (so a respawned server runs current code); the lock stops concurrent callers double-building.
 set -uo pipefail
 
 ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -21,8 +15,7 @@ fingerprint() {
     | sha256sum | cut -d' ' -f1
 }
 
-# Fast path: binaries present and fingerprint matches — nothing to do (the common case,
-# runs on every MCP spawn, so it must stay cheap).
+# Fast path (every MCP spawn hits this, so keep it cheap): current binaries, nothing to do.
 fp="$(fingerprint)"
 if [ -x "$BIN/dq-mcp" ] && [ "$fp" = "$(cat "$DATA/.build-fp" 2>/dev/null || true)" ]; then
   exit 0

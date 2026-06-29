@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# PostToolUse: record a dq MCP call's returned size under the subagent that made it, so
-# SubagentStop can total it. Self-filters on tool_name (only dq tools) and agent_id (only
-# inside a subagent), so correctness doesn't depend on the hook matcher. The first dq call
-# also stamps a start time, so no separate SubagentStart hook is needed. No-op without jq.
+# PostToolUse: tally a dq call's returned size per subagent, for SubagentStop to total.
+# Self-filters on tool_name + agent_id (no dependence on the matcher); first call stamps start.
 set -uo pipefail
 command -v jq >/dev/null 2>&1 || exit 0
 input=$(cat)

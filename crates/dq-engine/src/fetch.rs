@@ -76,10 +76,8 @@ fn resolve_allowed(host: &str) -> std::io::Result<Vec<SocketAddr>> {
         .collect())
 }
 
-/// DNS resolver installed on [`HTTP_CLIENT`] so the address reqwest *connects* to is
-/// the one the blocklist checked — there is no second, unchecked lookup at connect
-/// time for a rebinding attack to exploit. Returns only allowed addresses; a host that
-/// resolves entirely to blocked space yields none, so the connection fails.
+/// DNS resolver for [`HTTP_CLIENT`]: returns only allowed addresses, so the address reqwest
+/// connects to is one the blocklist already passed — no second, unchecked lookup to rebind against.
 struct GuardedResolver;
 
 impl reqwest::dns::Resolve for GuardedResolver {

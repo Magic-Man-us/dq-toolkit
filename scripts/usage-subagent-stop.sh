@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
-# SubagentStop: summarize the dq usage a research subagent incurred — calls, bytes
-# returned, wall-clock since its first dq call — and surface a one-line note to the user,
-# plus a persistent line in ~/.cache/dq/usage.log. Self-filters: only subagents that made
-# dq calls (a .bytes file exists) produce output; everything else stays silent and just
-# cleans up. So the hook matcher can be broad. No-op without jq.
+# SubagentStop: emit + log the dq usage a research subagent incurred (calls, bytes, wall-clock,
+# token footprint). Only subagents that made dq calls (a .bytes file) produce output; rest stay silent.
 set -uo pipefail
 command -v jq >/dev/null 2>&1 || exit 0
 input=$(cat)
@@ -34,9 +31,8 @@ esac
 msg="${label} · ${calls} call$([ "$calls" = 1 ] || echo s) · ${human}"
 [ -n "$dur" ] && msg="${msg} · ${dur}s"
 
-# Cost: the subagent's peak context footprint — the tokens the research actually cost.
-# Usage repeats per stream event and context is re-read each turn, so summing inflates;
-# the max single-request total is the honest footprint (~ the reported subagent_tokens).
+# Cost = peak context footprint (max single-request total). Summing inflates: usage repeats
+# per stream event and context is re-read each turn.
 tokens=""
 if [ -n "$transcript" ] && [ -f "$transcript" ]; then
   tokens=$(jq -s '[.[]|(.message.usage // .usage)|select(.!=null)|(.cache_read_input_tokens//0)+(.cache_creation_input_tokens//0)+(.input_tokens//0)+(.output_tokens//0)]|max//0' "$transcript" 2>/dev/null)

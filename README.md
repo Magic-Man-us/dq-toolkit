@@ -30,13 +30,13 @@ dq-sql search "your query" --kind doc -k 5
 
 `dq-sql` resolves the doc root from `--docs-root`, then `$DQ_DOCS_ROOT`, then `$CLAUDE_PLUGIN_ROOT`, then the current directory — so running from the checkout just works.
 
-**As a Claude Code plugin** — one line (macOS/Linux; needs the `claude` CLI and `cargo`):
+**As a Claude Code plugin** — one line (macOS/Linux; needs `claude`, `cargo`, `git`):
 
 ```bash
-claude plugin marketplace add Magic-Man-us/dq-toolkit && claude plugin install dq-toolkit@dq-toolkit && echo "Installed:" && claude plugin list | grep dq-toolkit
+curl -fsSL https://raw.githubusercontent.com/Magic-Man-us/dq-toolkit/main/install.sh | bash
 ```
 
-Then get started:
+[install.sh](install.sh) adds the marketplace, installs the plugin, validates it, and prints these steps. (While the repo is private the `curl` needs auth — collaborators can `git clone … && ./install.sh`, or run `claude plugin marketplace add Magic-Man-us/dq-toolkit && claude plugin install dq-toolkit@dq-toolkit` directly.) Then:
 
 1. Start Claude Code in any repo. A SessionStart hook builds the binaries for your platform in the background (`cargo` required; ~a minute, watch `~/.cache/dq/build.log`).
 2. Run `/reload-plugins` once the build finishes.

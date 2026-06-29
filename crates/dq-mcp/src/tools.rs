@@ -1,5 +1,5 @@
 //! The dq tools: their MCP input schemas and the dispatch that maps each call to one
-//! or more `dq-sql` invocations. Lexical (BM25) search only — the engine is the query
+//! or more `dq-sql` invocations. Lexical (BM25) search only; the engine is the query
 //! authority; this layer is typed glue. All but `fetch_doc_page` are read-only; `fetch_doc_page` performs
 //! a guarded outbound request, and only to a URL already present as a doc record.
 
@@ -33,7 +33,7 @@ fn require_str(args: &Value, key: &str) -> Result<String, EngineError> {
 }
 
 /// Compose a dq-sql arg vector with the program-controlled `flags` first, then a `--`
-/// end-of-options marker, then the user-derived `positionals` — so a positional that
+/// end-of-options marker, then the user-derived `positionals`, so a positional that
 /// looks like a flag (a query/url/name of `--site`, `-k`, …) is never parsed as one.
 fn argv(flags: Vec<String>, positionals: Vec<String>) -> Vec<String> {
     let mut a = flags;
@@ -129,7 +129,7 @@ fn tool_refs(args: &Value) -> Result<Value, EngineError> {
     dq::run_with_note("refs", &argv(flags, vec![name]))
 }
 
-/// def + get-per-def + refs in one call: each definition hydrated with its full
+/// goto_definition + get_record-per-def + find_references in one call: each definition hydrated with its full
 /// body (the def-lookup `kind` preserved, which `get_record`'s record drops), plus the
 /// references (capped by `max_refs`; `total_references` always reports the true count).
 fn tool_explore(args: &Value) -> Result<Value, EngineError> {
@@ -198,7 +198,7 @@ fn tool_get_many(args: &Value) -> Result<Value, EngineError> {
         .ok_or_else(|| EngineError("urls is required".into()))?;
     if urls.len() > MAX_GET_MANY_URLS {
         return Err(EngineError(format!(
-            "too many urls ({}) — at most {MAX_GET_MANY_URLS} per call",
+            "too many urls ({}): at most {MAX_GET_MANY_URLS} per call",
             urls.len()
         )));
     }
@@ -326,7 +326,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "fetch_doc_page",
-            "description": "Live-fetch the current text of a doc page — but ONLY a url that is already a record in the index (an indexed doc-set page). Use to refresh a record whose stored body is truncated or stale; the live page is cleaned to text. Refuses any url that is not an indexed doc record and any non-public/internal address. Not for discovering new pages: pass a url taken verbatim from a search/get hit.",
+            "description": "Live-fetch the current text of a doc page, but ONLY a url that is already a record in the index (an indexed doc-set page). Use to refresh a record whose stored body is truncated or stale; the live page is cleaned to text. Refuses any url that is not an indexed doc record and any non-public/internal address. Not for discovering new pages: pass a url taken verbatim from a search_index/get_record hit.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "url": { "type": "string", "minLength": 1, "description": "Exact doc-record url (from a search/get hit) to re-fetch live" } },
@@ -357,7 +357,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "explore_symbol",
-            "description": "Trace a symbol in one call: its definition(s) with full body (kind preserved) plus references — what def + get-per-def + refs would give. site scopes the reference search. max_refs caps returned references (total_references always reports the true count); null = all. context=true reads each reference's call-site source line into `text`.",
+            "description": "Trace a symbol in one call: its definition(s) with full body (kind preserved) plus references (what goto_definition + get_record-per-def + find_references would give). site scopes the reference search. Prefer this over calling goto_definition then find_references separately. max_refs caps returned references (total_references always reports the true count); null = all. context=true reads each reference's call-site source line into `text`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -383,7 +383,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "grep_source",
-            "description": "Regex search over raw source files; lang and site narrow the scope.",
+            "description": "Regex search over raw source text (literal patterns, not indexed symbols); lang and site narrow the scope. For symbol or full-text lookup use search_index instead.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

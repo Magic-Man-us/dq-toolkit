@@ -1,5 +1,6 @@
 ---
 name: doc-search
+argument-hint: '[library/API question]'
 description: Answer library/API/config/behavior questions from the dq MCP tools - installed doc sets, offline, cited - instead of memory or the web. Use when you are about to write or explain code that calls a third-party library or tool, or to confirm an API signature, config option, or documented behavior. To search your own source code use code-search; to add a doc set use resolve-doc-source.
 when_to_use: 'Triggers on "signature of <fn> in <lib>", "how do I configure X", "what options does Y take", "does <lib> support Z", "what does <API> return", or any third-party API, config, or documented-behavior question.'
 metadata:

@@ -1,5 +1,6 @@
 ---
 name: resolve-doc-source
+argument-hint: '[library-or-url]'
 description: Use when adding a documentation source to the dq doc pipeline or asking the best way to ingest a library or site's docs - e.g. 'add docs for X', 'what's the right recipe for <docs-url>', 'resolve doc source'. Resolves the optimal ingest strategy by measurement and adds the recipe to config/doc_sets.toml.
 context: fork
 agent: doc-source-resolver

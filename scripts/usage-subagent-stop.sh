@@ -9,7 +9,8 @@ command -v jq >/dev/null 2>&1 || exit 0
 input=$(cat)
 agent=$(printf '%s' "$input" | jq -r '.agent_id // empty')
 atype=$(printf '%s' "$input" | jq -r '.agent_type // empty')
-transcript=$(printf '%s' "$input" | jq -r '.transcript_path // empty')
+# The subagent's OWN transcript (agent_transcript_path), not the main session (transcript_path).
+transcript=$(printf '%s' "$input" | jq -r '.agent_transcript_path // .transcript_path // empty')
 [ -n "$agent" ] || exit 0
 
 dir="${TMPDIR:-/tmp}/dq-usage"

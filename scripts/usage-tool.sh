@@ -13,5 +13,6 @@ agent=$(printf '%s' "$input" | jq -r '.agent_id // empty')
 dir="${TMPDIR:-/tmp}/dq-usage"
 mkdir -p "$dir"
 [ -f "$dir/$agent.t0" ] || date +%s.%N > "$dir/$agent.t0"   # first dq call marks the start
-bytes=$(printf '%s' "$input" | jq -c '.tool_output' 2>/dev/null | wc -c | tr -d ' ')
+# Returned size: the tool result is an array of {type,text} content blocks under tool_response.
+bytes=$(printf '%s' "$input" | jq -r '[.tool_response[]?|.text|utf8bytelength]|add // 0' 2>/dev/null)
 printf '%s\n' "${bytes:-0}" >> "$dir/$agent.bytes"

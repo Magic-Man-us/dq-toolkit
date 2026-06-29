@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/build-binaries.sh",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/ensure-binaries.sh",
             "async": true,
             "timeout": 1800,
             "statusMessage": "dq-toolkit: building binaries"

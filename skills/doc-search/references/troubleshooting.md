@@ -5,7 +5,7 @@ Use this file when doc search or deploy behavior looks wrong. For stale code-sea
 ## No Results
 
 Re-run the search, then `list_sources(kind="doc")` to confirm the set is loaded, then `list_repos()`
-to list all sources (runnable in [examples/commands.md](../examples/commands.md)). Then:
+to list all sources (runnable in [examples/commands.md#no-results-confirm-the-set-is-loaded](../examples/commands.md#no-results-confirm-the-set-is-loaded)). Then:
 
 - Remove `site` filter and rerun.
 - Search identifiers separately.
@@ -22,7 +22,7 @@ to list all sources (runnable in [examples/commands.md](../examples/commands.md)
 Repair the JSONL and rebuild: `dq-ingest normalize` (in place), then `dq-ingest validate`, then
 `dq-ingest quality --threshold 50 --fix`, then `dq-sql rebuild`, then `make deploy`. The full
 workflow lives in the `resolve-doc-source` skill; the runnable sequence is in
-[examples/commands.md](../examples/commands.md).
+[examples/commands.md#repair-stale-doc-records-and-rebuild](../examples/commands.md#repair-stale-doc-records-and-rebuild).
 
 ## Validation
 

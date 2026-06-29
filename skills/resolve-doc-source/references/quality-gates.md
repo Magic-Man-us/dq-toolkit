@@ -36,4 +36,4 @@ refresh, `dq-sql rebuild` reloads the JSONL into the store.
 After resolution picks a winner: write the `[[sets.ingest]]` block, `dq-ingest refresh --source
 <name>` to populate the JSONL, `dq-ingest normalize -i` then `validate` then `quality
 --threshold 50 --fix` to gate it, then `dq-sql rebuild` to load it and `make deploy` to ship the
-updated store. The runnable form is in [examples/commands.md](../examples/commands.md).
+updated store. The runnable form is in [examples/commands.md#gate-the-winner-then-load-and-ship](../examples/commands.md#gate-the-winner-then-load-and-ship).

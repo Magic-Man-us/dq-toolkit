@@ -8,7 +8,7 @@ The agent queries the dq doc index through these MCP tools (the `dq-sql` backend
 the MCP shells to, not a surface the agent calls directly): `search_index(query, site?, kind="doc",
 category?, limit?, offset?, full?, max_chars?)`, `get_record(url)` for a record's complete body,
 `list_sources(kind="doc")` to list installed doc sets, and `list_repos()`. Runnable call patterns
-are in [examples/commands.md](../examples/commands.md).
+are in [examples/commands.md#doc-search](../examples/commands.md#doc-search).
 
 Filter with `site` (a doc set name from `list_repos`) and `kind="doc"` to scope to
 documentation only.

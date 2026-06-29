@@ -21,11 +21,11 @@ MCP shells to - not something the agent calls directly.
 | List sources by kind | `mcp__plugin_dq-toolkit_dq__list_sources(kind?)` |
 | Inspect DB schema | `mcp__plugin_dq-toolkit_dq__inspect_schema()` |
 
-A typical flow is `search_index` (find candidates), then `goto_definition` (go to definition), then `find_references` (find callers), then `get_record(url)` (full body when `truncated=true`). Runnable patterns are in [examples/commands.md](../examples/commands.md). Use `grep_source` or `ast_query` only when symbol/body search is not enough.
+A typical flow is `search_index` (find candidates), then `goto_definition` (go to definition), then `find_references` (find callers), then `get_record(url)` (full body when `truncated=true`). Runnable patterns are in [examples/commands.md#symbol-search--navigation](../examples/commands.md#symbol-search--navigation). Use `grep_source` or `ast_query` only when symbol/body search is not enough.
 
 ## Refreshing the Index
 
-`dq-scan refresh` syncs the GitHub clone cache (clone/pull); `dq-sql index` scans that cache into `code.db` (HEAD-gated); `dq-sql index --repo <dir>` indexes one working-tree repo, bypassing the HEAD gate; `dq-sql rebuild` repopulates both code and docs. Runnable forms are in [examples/commands.md](../examples/commands.md).
+`dq-scan refresh` syncs the GitHub clone cache (clone/pull); `dq-sql index` scans that cache into `code.db` (HEAD-gated); `dq-sql index --repo <dir>` indexes one working-tree repo, bypassing the HEAD gate; `dq-sql rebuild` repopulates both code and docs. Runnable forms are in [examples/commands.md#refresh](../examples/commands.md#refresh).
 
 The SessionStart hook runs `dq-sql index --repo <active>` automatically when a session opens in a GitHub repo.
 
@@ -40,10 +40,10 @@ Run `mcp__plugin_dq-toolkit_dq__inspect_schema()` before writing direct SQL agai
 | `symbols_fts` | FTS5 over symbol signature and body. |
 | `defs` | Definition locations. |
 | `find_references` | Name occurrence locations. |
-| `edges` | Symbol relationships: `inherits`, `contains`. |
+| `edges` | Symbol relationships: `inherits`, `contains`. |+
 
 Human views: `v_symbols`, `v_defs`, `v_def_refs`, `v_repos`.
 
 ## Troubleshooting
 
-Stale or missing results: run `dq-scan refresh && dq-sql index`, or rebuild manually with `dq-sql index --repo <current-repo>` (runnable forms in [examples/commands.md](../examples/commands.md)). The SQLite DB is a derived cache - rebuild with `dq-sql index` or `dq-sql rebuild` rather than hand-editing rows.
+Stale or missing results: run `dq-scan refresh && dq-sql index`, or rebuild manually with `dq-sql index --repo <current-repo>` (runnable forms in [examples/commands.md#recover-stale-or-missing-results](../examples/commands.md#recover-stale-or-missing-results)). The SQLite DB is a derived cache - rebuild with `dq-sql index` or `dq-sql rebuild` rather than hand-editing rows.

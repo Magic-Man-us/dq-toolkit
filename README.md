@@ -30,14 +30,19 @@ dq-sql search "your query" --kind doc -k 5
 
 `dq-sql` resolves the doc root from `--docs-root`, then `$DQ_DOCS_ROOT`, then `$CLAUDE_PLUGIN_ROOT`, then the current directory — so running from the checkout just works.
 
-**As a Claude Code plugin:**
+**As a Claude Code plugin** — one line (macOS/Linux; needs the `claude` CLI and `cargo`):
 
-```
-/plugin marketplace add Magic-Man-us/dq-toolkit
-/plugin install dq-toolkit
+```bash
+claude plugin marketplace add Magic-Man-us/dq-toolkit && claude plugin install dq-toolkit@dq-toolkit && echo "Installed:" && claude plugin list | grep dq-toolkit
 ```
 
-Needs a Rust toolchain (`cargo`): the plugin ships source, so a SessionStart hook builds the four binaries for your platform into `${CLAUDE_PLUGIN_DATA}/bin` — detached, at idle priority, on half the cores, rebuilding only when the source changes. First install needs one `/reload-plugins` after the build finishes (`~/.cache/dq/build.log`); the MCP server, skills, and repo indexing then wire up automatically.
+Then get started:
+
+1. Start Claude Code in any repo. A SessionStart hook builds the binaries for your platform in the background (`cargo` required; ~a minute, watch `~/.cache/dq/build.log`).
+2. Run `/reload-plugins` once the build finishes.
+3. Ask a doc or code question — *"signature of `model_validate` in pydantic", "where is `open` defined"* — and Claude answers from the offline index, cited. The `doc-search`, `code-search`, and `resolve-doc-source` skills trigger automatically; add a doc set with `/resolve-doc-source <library-or-url>`.
+
+The repo is private, so the command works for collaborators now and for everyone once it's public. Updates: `claude plugin update dq-toolkit@dq-toolkit` (the next session rebuilds if the source changed).
 
 For local dev, `make plugin && make deploy` builds into `bin/` and syncs to the cache; the launcher prefers the data-dir binaries, falls back to `bin/`.
 

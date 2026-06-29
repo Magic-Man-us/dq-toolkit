@@ -16,26 +16,15 @@ metadata:
 
 # Doc Search
 
-Answer library/API/config/behavior questions from the dq doc index - installed doc sets, offline,
-cited - not from memory and not by fetching the web.
+Answer library/API/config/behavior questions from the dq doc index - offline, cited, not from
+memory or the web. Never guess an API or WebFetch when dq has the set; if it lacks it, say so.
 
-## Route by size: inline for a lookup, subagent for research
+## Route: inline for a lookup, subagent for research
 
-dq recall is milliseconds and a fork costs ~10k tokens of setup, so match the path to the job:
+A fork costs ~10k tokens of setup; recall is ~6ms. So:
 
-- **A single value, or a couple of lookups** (one signature, one config key, "does X exist") -
-  call the dq tools **inline** (below) and answer directly. A 200k window absorbs this; don't pay
-  a subagent for one lookup.
-- **Multi-step research** - comparing options across sets, reading many full records, anything
-  that would pull tens of thousands of tokens of docs into context - dispatch the
-  `dq-toolkit:research` agent:
-
-  > Agent(subagent_type "dq-toolkit:research", "<the question>")
-
-  It does the searching on its own context and returns a tight, cited answer. Several independent
-  questions -> one `research` agent each in a single message; you synthesize the results.
-
-Never guess an API or fetch the web when dq has the set; if the index genuinely lacks it, say so.
+- **One value / a few lookups** - call the dq tools **inline** (below), answer directly.
+- **Heavy research** (comparing sets, reading many full records, tens of thousands of tokens of churn) - dispatch `Agent(subagent_type "dq-toolkit:research", "<question>")`; it works on its own context and returns a tight cited answer. Parallel questions -> one agent each.
 
 ## The dq tools
 

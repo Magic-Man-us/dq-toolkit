@@ -21,20 +21,12 @@ Find, trace, or investigate code through the dq index - it spans every indexed r
 whole symbol bodies with exact `file#Lstart-Lend` locations. Use it before grepping or reading
 whole files.
 
-## Route by size: inline for a lookup, subagent for an investigation
+## Route: inline for a lookup, subagent for an investigation
 
-dq recall is milliseconds and a fork costs ~10k tokens of setup, so match the path to the job:
+A fork costs ~10k tokens of setup; recall is ~6ms. So:
 
-- **"Where is X / who calls X", a single trace, or a pattern to reuse** - call the dq tools
-  **inline** (below) and answer directly. A 200k window absorbs this; don't pay a subagent for it.
-- **A real investigation** - tracing a feature across many files, reading many full bodies,
-  auditing a repo or a range of commits, anything that pulls tens of thousands of tokens of code
-  into context - dispatch the `dq-toolkit:code-research` agent:
-
-  > Agent(subagent_type "dq-toolkit:code-research", "<what to investigate>")
-
-  It does the churn on its own context and returns tight, cited findings. Several independent
-  investigations -> one agent each in a single message.
+- **"Where is X / who calls X", a single trace, a pattern to reuse** - call the dq tools **inline** (below), answer directly.
+- **A real investigation** (tracing a feature across many files, reading many full bodies, auditing a repo or commit range - tens of thousands of tokens of churn) - dispatch `Agent(subagent_type "dq-toolkit:code-research", "<what to investigate>")`; it works on its own context and returns tight cited findings. Parallel investigations -> one agent each.
 
 ## The dq tools
 

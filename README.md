@@ -10,9 +10,9 @@ Local-first **documentation and code search** for Claude Code. It indexes curate
 | `dq-sql` | CLI binary | The engine behind the MCP + the indexer. The unified SQLite store (`~/.local/share/dq/code.db`): `index [--repo <dir>]`, `rebuild`, plus the query commands the MCP calls (`search`/`get`/`fetch`/`def`/`refs`/`grep`/`ast`/`manifest`/`sources`/`schema`) and `export`/`import` |
 | `dq-scan` | CLI binary | Syncs the GitHub clone cache: `dq-scan refresh [--full]` (clone/pull repos into `~/.cache/dq/repos`) |
 | `dq-ingest` | CLI binary | Ingests docs (`url` / `git` / `local` / `pkg`) → JSONL, then `normalize` / `validate` / `quality` |
-| `doc-search`, `code-search`, `resolve-doc-source` | Plugin skills | Drive the dq MCP tools from a Claude Code session |
+| `doc-search`, `code-search`, `resolve-doc-source` | Plugin skills | Drive the dq MCPTools from a Claude Code session |
 
-The agent queries through the **dq MCP tools**; `dq-sql` is the engine they shell to. The plugin installs a **SessionStart hook** that indexes the active repo's working tree into `code.db` and injects the code and doc catalog into Claude's context.
+The agent queries through the **dq MCPTools**; `dq-sql` is the engine they shell to. The plugin installs a **SessionStart hook** that indexes the active repo's working tree into `code.db` and injects the code and doc catalog into Claude's context.
 
 ## Install
 
@@ -37,9 +37,9 @@ dq-sql search "your query" --kind doc -k 5
 /plugin install dq-toolkit
 ```
 
-Requires a Rust toolchain (`cargo`) on first install — the plugin ships source, not binaries, so a SessionStart hook compiles the four binaries for your platform into the plugin's persistent data dir (`${CLAUDE_PLUGIN_DATA}/bin`). That build runs **detached, at idle CPU/disk priority, on half the cores**, so it never blocks the prompt or pegs your machine; it only re-runs when a plugin update changes the source. The first install needs one `/reload-plugins` once the build finishes (watch `~/.cache/dq/build.log`). The `dq` MCP server and the `doc-search`/`code-search` skills then wire up automatically, and a SessionStart hook indexes the active repo (also throttled).
+Needs a Rust toolchain (`cargo`): the plugin ships source, so a SessionStart hook builds the four binaries for your platform into `${CLAUDE_PLUGIN_DATA}/bin` — detached, at idle priority, on half the cores, rebuilding only when the source changes. First install needs one `/reload-plugins` after the build finishes (`~/.cache/dq/build.log`); the MCP server, skills, and repo indexing then wire up automatically.
 
-For local development, `make plugin && make deploy` builds into `bin/` and syncs to the plugin cache directly — the launcher prefers the built data-dir binaries but falls back to `bin/`.
+For local dev, `make plugin && make deploy` builds into `bin/` and syncs to the cache; the launcher prefers the data-dir binaries, falls back to `bin/`.
 
 ## How It Works
 
@@ -84,7 +84,7 @@ flowchart LR
 
 Two write paths fill one store; one read path serves the agent. Ingest (code via
 `dq-scan`+`dq-sql index`, docs via `dq-ingest`+`dq-sql rebuild`) writes `code.db`;
-the agent reads it through the MCP tools, which shell to the `dq-sql` engine.
+the agent reads it through the MCPTools, which shell to the `dq-sql` engine.
 
 **Code:** `dq-scan refresh` clones/pulls your GitHub repos into `~/.cache/dq/repos`. `dq-sql index` walks that cache with tree-sitter, extracts symbols, and writes them into `code.db` as `kind='code'` rows. The SessionStart hook also runs `dq-sql index --repo <active>` so the active repo's working tree is indexed at its live state.
 
@@ -92,7 +92,7 @@ the agent reads it through the MCP tools, which shell to the `dq-sql` engine.
 
 ## Unified Store (code + docs)
 
-`~/.local/share/dq/code.db` is one SQLite + FTS5 store holding **both** code symbols (`kind='code'`) and documentation records (`kind='doc'`). The agent queries it through the dq MCP tools (`search`, `get`, `fetch`, `def`, `refs`, `explore`, `get_many`, `grep`, `ast`, `manifest`, `sources`, `schema`); each tool maps to the matching `dq-sql` subcommand and returns its JSON. `fetch` is the one non-read-only tool — it live-fetches a doc page, but only a url already present in the index. The MCP server (`dq-mcp`) is a stdio JSON-RPC surface over the engine — `serde`/`serde_json` its only dependencies.
+`~/.local/share/dq/code.db` is one SQLite + FTS5 store holding **both** code symbols (`kind='code'`) and documentation records (`kind='doc'`). The agent queries it through the dq MCPTools (`search`, `get`, `fetch`, `def`, `refs`, `explore`, `get_many`, `grep`, `ast`, `manifest`, `sources`, `schema`); each tool maps to the matching `dq-sql` subcommand and returns its JSON. `fetch` is the one non-read-only tool — it live-fetches a doc page, but only a url already present in the index. The MCP server (`dq-mcp`) is a stdio JSON-RPC surface over the engine — `serde`/`serde_json` its only dependencies.
 
 `dq-sql index` extracts symbols with tree-sitter; the store keeps the **full structure** (not just text): `symbol_kind`, `container`/scope, line range, and a `meta` JSON of params/returns/decorators/async — plus a relationship graph in `edges` (`inherits`, `contains`). Private source bodies live under `~/.local/share/dq`, never in this repo.
 
@@ -213,8 +213,8 @@ dq-toolkit/
 │   ├── code-index.sh          # SessionStart: report code.db status
 │   └── doc-catalog.sh         # SessionStart: list installed doc sets
 ├── skills/
-│   ├── doc-search/            # Library/API doc lookup (dq MCP tools)
-│   └── code-search/           # Repo-wide code navigation (dq MCP tools)
+│   ├── doc-search/            # Library/API doc lookup (dq MCPTools)
+│   └── code-search/           # Repo-wide code navigation (dq MCPTools)
 ├── agents/
 │   ├── dq-research.md             # research: cited doc/code retrieval from the dq index
 │   ├── dq-code-research.md        # code-research: investigate a repo (commits, bugs, upstream/downstream)

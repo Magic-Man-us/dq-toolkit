@@ -29,7 +29,7 @@ case "$atype" in
   *) label="${atype:-research}" ;;
 esac
 
-msg="📊 ${label}: ${calls} dq call$([ "$calls" = 1 ] || echo s) · ${human} returned"
+msg="${label}: ${calls} dq call$([ "$calls" = 1 ] || echo s) · ${human} returned"
 [ -n "$dur" ] && msg="${msg} · ${dur}s"
 msg="${msg} (on its own context, not your main thread)"
 

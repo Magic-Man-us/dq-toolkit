@@ -28,8 +28,8 @@ jobs:
     with:
       scan-args: |-
         --lockfile=./Cargo.lock
-      # Code scanning isn't enabled on this private repo, so skip the SARIF upload;
-      # the job failure is the gate.
+      # SARIF upload is off; the job failure is the gate. Flip on once code
+      # scanning is enabled in the repo settings (needs security-events: write).
       upload-sarif: false
       fail-on-vuln: true
 

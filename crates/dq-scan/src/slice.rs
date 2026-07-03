@@ -88,7 +88,7 @@ pub fn module_to_records(
             kind,
         });
         if matches!(kind, DefKind::Method) {
-            if let Some(tail) = symbol.name.rsplit('.').next() {
+            if let Some((_, tail)) = split_container(&symbol.name) {
                 defs.push(DefEntry {
                     name: tail.to_string(),
                     path: rel_path.to_string(),
@@ -137,7 +137,7 @@ fn kind_str(k: DefKind) -> &'static str {
 
 fn meta_for(symbol: &Symbol, kind: DefKind) -> (Option<String>, Option<String>) {
     let container = if matches!(kind, DefKind::Method) {
-        symbol.name.rsplit_once('.').map(|(c, _)| c.to_string())
+        split_container(&symbol.name).map(|(c, _)| c.to_string())
     } else {
         None
     };
@@ -170,7 +170,7 @@ fn meta_for(symbol: &Symbol, kind: DefKind) -> (Option<String>, Option<String>) 
 fn def_kind_for(symbol: &Symbol) -> DefKind {
     match &symbol.kind {
         SymbolKind::Function { .. } => {
-            if symbol.name.contains('.') {
+            if split_container(&symbol.name).is_some() {
                 DefKind::Method
             } else {
                 DefKind::Function
@@ -179,6 +179,11 @@ fn def_kind_for(symbol: &Symbol) -> DefKind {
         SymbolKind::Class { .. } => DefKind::Class,
         SymbolKind::Constant => DefKind::Constant,
     }
+}
+
+// Qualified names are `Container.method` (Python/TS/Go) or `Container::method` (Rust).
+fn split_container(name: &str) -> Option<(&str, &str)> {
+    name.rsplit_once("::").or_else(|| name.rsplit_once('.'))
 }
 
 fn collect_symbols(module: &ModuleEntry) -> Vec<Symbol<'_>> {
@@ -401,6 +406,30 @@ mod tests {
         assert_eq!(foo.line, 1);
         let bar = defs.iter().find(|d| d.name == "Foo.bar").unwrap();
         assert_eq!(bar.kind, DefKind::Method);
+    }
+
+    #[test]
+    fn rust_impl_methods_get_method_kind_alias_and_container() {
+        use crate::navindex::DefKind;
+        let source = "impl Foo {\n    fn bar(&self) -> u8 {\n        1\n    }\n}\n";
+        let mut m = ModuleEntry::default();
+        m.functions.push(FunctionEntry {
+            name: "Foo::bar".into(),
+            line: 2,
+            decorators: vec![],
+            is_async: false,
+            params: vec![],
+            returns: Some("u8".into()),
+        });
+
+        let slice = module_to_records(source, &m, "src/foo.rs", "repo");
+        let qualified = slice.defs.iter().find(|d| d.name == "Foo::bar").unwrap();
+        assert_eq!(qualified.kind, DefKind::Method);
+        let alias = slice.defs.iter().find(|d| d.name == "bar").unwrap();
+        assert_eq!(alias.kind, DefKind::Method);
+        let meta = slice.metas.iter().find(|s| s.name == "Foo::bar").unwrap();
+        assert_eq!(meta.symbol_kind, "method");
+        assert_eq!(meta.container.as_deref(), Some("Foo"));
     }
 
     #[test]

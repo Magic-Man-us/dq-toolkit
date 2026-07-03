@@ -102,13 +102,11 @@ fn extract_function(node: Node, source: &[u8], decorators: &[String]) -> Option<
 }
 
 fn detect_async(node: Node, _source: &[u8]) -> bool {
-    // Rely on tree-sitter's AST: async functions have an "async" sibling node
-    if let Some(parent) = node.parent() {
-        let mut cursor = parent.walk();
-        for child in parent.children(&mut cursor) {
-            if child.kind() == "async" {
-                return true;
-            }
+    // tree-sitter-python puts the `async` token inside the function_definition node
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.kind() == "async" {
+            return true;
         }
     }
     false
@@ -279,6 +277,17 @@ mod tests {
         assert_eq!(module.imports.len(), 2);
         assert_eq!(module.functions.len(), 1);
         assert_eq!(module.functions[0].name, "hello");
+    }
+
+    #[test]
+    fn detects_async_functions() {
+        let src = "async def fetch():\n    pass\n\ndef plain():\n    pass\n";
+        let (tree, bytes) = parse_python(src);
+        let mut module = ModuleEntry::default();
+        scan_module(tree.root_node(), &bytes, &mut module);
+        assert_eq!(module.functions.len(), 2);
+        assert!(module.functions[0].is_async, "async def must be detected");
+        assert!(!module.functions[1].is_async);
     }
 
     #[test]

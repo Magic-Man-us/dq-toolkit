@@ -10,9 +10,12 @@ BIN="$DATA/bin"
 LOG="${XDG_CACHE_HOME:-$HOME/.cache}/dq/build.log"
 mkdir -p "$(dirname "$LOG")" "$DATA"
 
+# macOS ships shasum, not sha256sum
+if command -v sha256sum >/dev/null 2>&1; then SHA256="sha256sum"; else SHA256="shasum -a 256"; fi
+
 fingerprint() {
   { cat "$ROOT/Cargo.lock"; find "$ROOT/crates" \( -name '*.rs' -o -name 'Cargo.toml' \) -exec cat {} + ; } 2>/dev/null \
-    | sha256sum | cut -d' ' -f1
+    | $SHA256 | cut -d' ' -f1
 }
 
 # Fast path (every MCP spawn hits this, so keep it cheap): current binaries, nothing to do.
@@ -29,8 +32,9 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 # Serialize concurrent callers (pre-warm vs launcher): one builds, the rest wait then skip.
+# macOS has no flock; the fingerprint re-check below still avoids most duplicate builds.
 exec 9>"$DATA/.build.lock"
-flock 9
+command -v flock >/dev/null 2>&1 && flock 9
 fp="$(fingerprint)"
 if [ -x "$BIN/dq-mcp" ] && [ "$fp" = "$(cat "$DATA/.build-fp" 2>/dev/null || true)" ]; then
   exit 0   # another caller finished the build while we held in flock
@@ -48,7 +52,7 @@ command -v ionice >/dev/null 2>&1 && throttle="ionice -c3 $throttle"
         && CARGO_TARGET_DIR="$DATA/target" $throttle cargo build --release -j "$jobs" \
              -p dq-scan -p dq-sql -p dq-mcp -p dq-ingest \
         && for b in dq-scan dq-sql dq-mcp dq-ingest; do
-             cp --remove-destination "$DATA/target/release/$b" "$BIN/$b"   # unlink-first: replaces a running binary
+             rm -f "$BIN/$b" && cp "$DATA/target/release/$b" "$BIN/$b"   # unlink-first: replaces a running binary (portable, no GNU cp flags)
            done ); then
     printf '%s' "$fp" > "$DATA/.build-fp"
     echo "dq-toolkit: binaries current in $BIN"

@@ -24,7 +24,7 @@ concurrency:
 jobs:
   osv-scan:
     # Cargo.lock is the only dependency manifest (the product is all-Rust).
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@v2.3.8
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@v2.5.0
     with:
       scan-args: |-
         --lockfile=./Cargo.lock

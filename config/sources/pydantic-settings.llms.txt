@@ -1,0 +1,4 @@
+# Pydantic Settings
+
+- [Settings Management](https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings/index.md): Support for loading a settings or config class from environment variables or secrets files.
+- [Pydantic Settings](https://pydantic.dev/docs/validation/latest/api/pydantic_settings/index.md)

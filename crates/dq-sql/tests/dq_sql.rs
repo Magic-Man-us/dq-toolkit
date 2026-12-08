@@ -1,14 +1,5 @@
 use std::process::Command;
 
-fn bin(name: &str) -> std::path::PathBuf {
-    let mut p = std::env::current_exe().unwrap();
-    p.pop();
-    if p.ends_with("deps") {
-        p.pop();
-    }
-    p.join(name)
-}
-
 fn git(repo: &std::path::Path, args: &[&str]) {
     // Hermetic: ignore the host's global git config (e.g. commit.gpgsign=true,
     // common on Linux and macOS dev boxes) so commits always succeed in tests.
@@ -44,7 +35,7 @@ fn end_to_end_index_then_query() {
     let data = base.join("share");
 
     let run = |args: &[&str]| -> std::process::Output {
-        Command::new(bin("dq-sql"))
+        Command::new(env!("CARGO_BIN_EXE_dq-sql"))
             .env("XDG_DATA_HOME", &data)
             .env("XDG_CACHE_HOME", base.join("cache"))
             .args(args)
@@ -53,7 +44,7 @@ fn end_to_end_index_then_query() {
     };
 
     // index the cache explicitly via --root
-    let idx = Command::new(bin("dq-sql"))
+    let idx = Command::new(env!("CARGO_BIN_EXE_dq-sql"))
         .env("XDG_DATA_HOME", &data)
         .args(["index", "--root", cache.to_str().unwrap()])
         .output()
@@ -126,14 +117,14 @@ fn enrichment_export_import_and_schema() {
 
     let data = base.join("share");
     let run = |home: &std::path::Path, args: &[&str]| -> std::process::Output {
-        Command::new(bin("dq-sql"))
+        Command::new(env!("CARGO_BIN_EXE_dq-sql"))
             .env("XDG_DATA_HOME", home)
             .args(args)
             .output()
             .expect("run dq-sql")
     };
 
-    let idx = Command::new(bin("dq-sql"))
+    let idx = Command::new(env!("CARGO_BIN_EXE_dq-sql"))
         .env("XDG_DATA_HOME", &data)
         .args(["index", "--root", cache.to_str().unwrap()])
         .output()

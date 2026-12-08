@@ -32,27 +32,31 @@ description = "Python source code docstrings"
 
 [[sets.ingest]]
 kind = "url"
-location = "https://docs.pydantic.dev/latest/llms.txt"
+location = "https://pydantic.dev/docs/validation/latest/llms.txt"
 output = "pydantic.jsonl"
 site = "pydantic"
 base_url = "https://pydantic.dev/docs/validation/latest"
+url_style = "clean"
+exclude = ["llms.txt", "llms-full.txt", "/pydantic_settings/"]
+include = ["https://pydantic.dev/docs/validation/latest/get-started/changelog/index.md"]
 
 [[sets.ingest]]
 kind = "url"
-location = "https://ai.pydantic.dev/llms.txt"
+location = "https://pydantic.dev/docs/ai/llms.txt"
 output = "pydantic_ai.jsonl"
 site = "pydantic_ai"
 base_url = "https://pydantic.dev/docs/ai"
+url_style = "clean"
+exclude = ["llms.txt", "llms-full.txt"]
+include = ["https://pydantic.dev/docs/ai/project/changelog/index.md"]
 
 [[sets.ingest]]
-kind = "git"
-location = "https://github.com/pydantic/pydantic-settings.git"
+kind = "url"
+location = "config/sources/pydantic-settings.llms.txt"
 output = "pydantic_settings.jsonl"
-exclude = ["theme"]
 site = "pydantic_settings"
-base_url = "https://docs.pydantic.dev/latest"
-docs_path = "docs"
-branch = "main"
+base_url = "https://pydantic.dev/docs/validation/latest"
+url_style = "clean"
 
 [[sets]]
 name = "claude-code"
@@ -415,10 +419,12 @@ description = "Pydantic Logfire documentation"
 
 [[sets.ingest]]
 kind = "url"
-location = "https://logfire.pydantic.dev/docs/llms.txt"
+location = "https://pydantic.dev/docs/logfire/llms.txt"
 output = "logfire.jsonl"
 site = "logfire"
 base_url = "https://pydantic.dev/docs/logfire"
+url_style = "clean"
+exclude = ["llms.txt", "llms-full.txt"]
 
 [[sets]]
 name = "strands"
@@ -556,3 +562,49 @@ site = "hatchling"
 base_url = "https://hatch.pypa.io/latest"
 docs_path = "docs"
 branch = "master"
+
+[[sets]]
+name = "httpx2"
+display_name = "HTTPX2 Documentation"
+description = "Pydantic HTTPX2 client, transports and API reference"
+tags = ["python"]
+data_dir = "data"
+jsonl_files = ["httpx2.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "HTTPX2 documentation"
+
+[[sets.ingest]]
+kind = "url"
+location = "https://pydantic.dev/docs/httpx2/llms.txt"
+output = "httpx2.jsonl"
+site = "httpx2"
+base_url = "https://pydantic.dev/docs/httpx2"
+url_style = "clean"
+exclude = ["llms.txt", "llms-full.txt"]
+
+[[sets]]
+name = "monty"
+display_name = "Monty Documentation"
+description = "Pydantic Monty Python interpreter and integrations"
+tags = ["python"]
+data_dir = "data"
+jsonl_files = ["monty.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "Monty documentation"
+
+[[sets.ingest]]
+kind = "url"
+location = "https://pydantic.dev/docs/monty/llms.txt"
+output = "monty.jsonl"
+site = "monty"
+base_url = "https://pydantic.dev/docs/monty"
+url_style = "clean"
+exclude = ["llms.txt", "llms-full.txt"]

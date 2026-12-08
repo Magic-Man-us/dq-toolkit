@@ -83,6 +83,19 @@ const MAX_DOC_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// millions, and even with bounded per-fetch memory that's an unbounded run.
 const MAX_DOC_URLS: usize = 20_000;
 
+// Published Pydantic Markdown prepends the same machine-facing index and query
+// instructions to each page. Keep the actual document (including later dividers).
+fn published_markdown<'a>(url: &str, body: &'a str) -> &'a str {
+    if url.starts_with("https://pydantic.dev/docs/") {
+        if let Some((header, page)) = body.split_once("\n---\n") {
+            if header.starts_with("> ## Documentation Index") && header.contains("## Querying This Documentation") {
+                return page.trim_start();
+            }
+        }
+    }
+    body
+}
+
 pub(crate) fn run_url(
     index_url: &str,
     site: &str,
@@ -157,14 +170,15 @@ pub(crate) fn run_url(
                 };
                 match body {
                     Ok(content) => {
+                        let content = published_markdown(url, &content);
                         let resolved_base = if base_url.is_empty() {
                             url.rsplit_once('/').map(|(b, _)| b).unwrap_or("")
                         } else {
                             base_url
                         };
                         let records =
-                            crate::parsers::parse_file(&content, ext, &page_name, site, resolved_base);
-                        page_cov[i] = Some(audit_page(&page_name, &content, &records));
+                            crate::parsers::parse_file(content, ext, &page_name, site, resolved_base);
+                        page_cov[i] = Some(audit_page(&page_name, content, &records));
                         buckets[i] = records;
                         // `content` (the raw body) is dropped here, before the next is pulled.
                     }
@@ -601,6 +615,18 @@ pub(crate) fn finish_ingest(ing: Ingested, output: Option<&str>, name: &str) {
 #[cfg(test)]
 mod tests {
     use super::{merge_doc_urls, page_name_from_url};
+
+    #[test]
+    fn strips_only_pydantic_query_preamble() {
+        let body = "> ## Documentation Index\n\n## Querying This Documentation\n\n---\n\n# Guide\n\n---\nMore";
+        assert_eq!(
+            super::published_markdown("https://pydantic.dev/docs/ai/tools/index.md", body),
+            "# Guide\n\n---\nMore"
+        );
+        assert_eq!(super::published_markdown("https://example.org/a.md", body), body);
+        let plain = "# Guide\n\n---\nMore";
+        assert_eq!(super::published_markdown("https://pydantic.dev/docs/ai/a.md", plain), plain);
+    }
 
     #[test]
     fn merge_doc_urls_excludes_then_appends_includes() {

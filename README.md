@@ -39,6 +39,18 @@ Quick lookups run inline (~6 ms); heavy multi-step research forks a `research`/`
 
 Refresh the code index any time with `dq-scan refresh && dq-sql index`.
 
+### Pydantic documentation
+
+Use `bin/dq-sql search RepoContext --kind doc --site pydantic --category ai -k 5 --json`.
+Open a returned URL with `bin/dq-sql get '<url>' --json`. The `pydantic` doc set
+groups validation, AI, settings and overview records. Search also accepts
+`pydantic_ai`, `pydantic_settings` and `pydantic_hub` as shortcuts for the
+`ai`, `settings` and `overview` categories. The CLI and MCP search return
+the canonical site. Any explicit category still applies. Code queries retain
+exact repository names.
+
+Older unclassified JSONL records receive their category on the next documentation rebuild.
+
 ## How It Works
 
 Two write paths fill one store; one read path serves the agent.

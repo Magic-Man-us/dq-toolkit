@@ -549,6 +549,11 @@ fn vector_ids(
     if kind == Some("code") {
         return Ok(Vec::new());
     }
+    let (site, category) = match site.and_then(crate::docs::pydantic_category) {
+        Some(alias) if category.is_some_and(|c| c != alias) => return Ok(Vec::new()),
+        Some(alias) => (Some("pydantic"), Some(alias)),
+        None => (site, category),
+    };
     let ids = crate::vectors::knn(conn, qv, site, n)?;
     let mut stmt = conn.prepare("SELECT url, category FROM symbols WHERE id = ?")?;
     let mut kept = Vec::with_capacity(ids.len());
@@ -639,8 +644,15 @@ fn push_filters(
     category: Option<&str>,
 ) {
     if let Some(st) = site {
-        sql.push_str(" AND s.repo = ?");
         binds.push(Box::new(st.to_string()));
+        if let Some(alias) = crate::docs::pydantic_category(st).filter(|_| kind != Some("code")) {
+            sql.push_str(
+                " AND (s.repo = ? OR (s.kind = 'doc' AND s.repo = 'pydantic' AND s.category = ?))",
+            );
+            binds.push(Box::new(alias));
+        } else {
+            sql.push_str(" AND s.repo = ?");
+        }
     }
     if let Some(cat) = category {
         sql.push_str(" AND s.category = ?");
@@ -1045,6 +1057,53 @@ mod tests {
     }
 
     #[test]
+    fn pydantic_doc_aliases_scope_both_pages_and_totals() {
+        let c = seeded();
+        c.execute(
+            "UPDATE symbols SET repo='pydantic_ai' WHERE repo='widget'",
+            [],
+        )
+        .unwrap();
+        let (code, total) =
+            search(&c, "alpha", Some("pydantic_ai"), Some("code"), None, 5, 0).unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(code[0].repo, "pydantic_ai");
+        for category in ["ai", "settings", "validation", "overview"] {
+            c.execute(
+                "INSERT INTO symbols(repo,path,lang,signature,body,url,kind,category)
+                 VALUES('pydantic',?1,'doc','widget','example',?1,'doc',?1)",
+                [category],
+            )
+            .unwrap();
+        }
+        for (site, category) in [
+            ("pydantic_ai", "ai"),
+            ("pydantic_settings", "settings"),
+            ("pydantic_hub", "overview"),
+        ] {
+            let lookup = |kind, filter, offset| {
+                search(&c, "widget", Some(site), kind, filter, 1, offset).unwrap()
+            };
+            let (hits, total) = lookup(Some("doc"), None, 0);
+            assert_eq!(total, 1);
+            assert_eq!(hits[0].path, category);
+            assert_eq!(hits[0].repo, "pydantic");
+            assert_eq!(lookup(None, Some(category), 0).1, 1);
+            assert_eq!(lookup(None, Some("validation"), 0).1, 0);
+            assert_eq!(lookup(Some("code"), None, 0).1, 0);
+            let (tail, total) = lookup(None, None, 1);
+            assert!(tail.is_empty());
+            assert_eq!(total, 1);
+        }
+        assert_eq!(
+            search(&c, "widget", Some("pydantic"), Some("doc"), None, 5, 0)
+                .unwrap()
+                .1,
+            4
+        );
+    }
+
+    #[test]
     fn search_ranks_and_sanitizes() {
         let c = seeded();
         let (hits, total) = search(&c, "alpha", None, None, None, 5, 0).unwrap();
@@ -1123,8 +1182,6 @@ mod tests {
     }
 
     fn docs_with_vectors() -> (rusqlite::Connection, Vec<i64>) {
-        let c = rusqlite::Connection::open_in_memory().unwrap();
-        crate::db::migrate(&c).unwrap();
         let rows = [
             (
                 "site",
@@ -1151,6 +1208,12 @@ mod tests {
                 "guide",
             ),
         ];
+        index_vector_rows(&rows)
+    }
+
+    fn index_vector_rows(rows: &[(&str, &str, &str, &str)]) -> (rusqlite::Connection, Vec<i64>) {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
         let mut ids = Vec::new();
         for (i, (repo, sig, body, cat)) in rows.iter().enumerate() {
             c.execute(
@@ -1283,6 +1346,35 @@ mod tests {
         )
         .unwrap();
         assert!(code.0.is_empty(), "no code rows, and code has no vectors");
+    }
+
+    #[test]
+    fn pydantic_alias_limits_lexical_and_vector_candidates() {
+        let (c, _) = index_vector_rows(&[
+            ("pydantic", "Hooks", "hooks", "ai"),
+            ("pydantic", "Models", "models", "ai"),
+            ("pydantic", "Settings", "hooks", "settings"),
+            ("other", "External", "hooks", "ai"),
+        ]);
+        for mode in [SearchMode::Vector, SearchMode::Hybrid] {
+            let (hits, total) = search_with(
+                &c,
+                "hooks",
+                Some(&axis(2)),
+                mode,
+                Some("pydantic_ai"),
+                Some("doc"),
+                None,
+                5,
+                0,
+            )
+            .unwrap();
+            assert_eq!(total, 2);
+            assert_eq!(hits.len(), 2);
+            assert!(hits
+                .iter()
+                .all(|h| h.repo == "pydantic" && h.signature != "Settings"));
+        }
     }
 
     #[test]

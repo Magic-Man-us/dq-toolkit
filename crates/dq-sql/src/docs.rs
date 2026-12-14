@@ -21,6 +21,15 @@ pub fn docs_root(flag: Option<&str>) -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
+pub(crate) fn pydantic_category(source: &str) -> Option<&'static str> {
+    match source {
+        "pydantic_ai" => Some("ai"),
+        "pydantic_settings" => Some("settings"),
+        "pydantic_hub" => Some("overview"),
+        _ => None,
+    }
+}
+
 /// Load every doc set from <root>/config/doc_sets.toml + <root>/<data_dir>/*.jsonl
 /// into `symbols` (kind='doc') and the `sources` registry. Full replace: every
 /// doc row is cleared first, so a set dropped from the manifest leaves no
@@ -55,6 +64,16 @@ pub fn load_docsets(conn: &mut Connection, root: &Path) -> Result<usize, DynErr>
                         continue;
                     }
                     let r: dq_engine::DocRecord = serde_json::from_str(line)?;
+                    // Older bundled records only identify the source site.
+                    let category = r.category.as_deref().or_else(|| {
+                        if set.name != "pydantic" {
+                            return None;
+                        }
+                        match r.source_site.as_str() {
+                            "pydantic" => Some("validation"),
+                            source => pydantic_category(source),
+                        }
+                    });
                     ins.execute(params![
                         set.name,
                         r.page,
@@ -63,7 +82,7 @@ pub fn load_docsets(conn: &mut Connection, root: &Path) -> Result<usize, DynErr>
                         r.anchor,
                         r.heading_level,
                         r.url,
-                        r.category
+                        category
                     ])?;
                     count += 1;
                 }
@@ -83,6 +102,55 @@ pub fn load_docsets(conn: &mut Connection, root: &Path) -> Result<usize, DynErr>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pydantic_import_fills_only_missing_categories() {
+        let dir = std::env::temp_dir().join(format!("dq_pydantic_{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::write(
+            dir.join("config/doc_sets.toml"),
+            r#"[[sets]]
+name = "pydantic"
+data_dir = "data"
+jsonl_files = ["sample.jsonl"]
+"#,
+        )
+        .unwrap();
+        let rows = [
+            ("pydantic", None),
+            ("pydantic_ai", None),
+            ("pydantic_settings", None),
+            ("pydantic_ai", Some("custom")),
+        ];
+        let records = rows
+            .iter()
+            .enumerate()
+            .map(|(id, (site, category))| {
+                serde_json::json!({
+                    "title": "docs", "anchor": "intro", "heading_level": 1,
+                    "md_text": "sample", "page": "docs/intro", "url": format!("https://d/{id}"),
+                    "source_site": site, "category": category
+                })
+                .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(dir.join("data/sample.jsonl"), records).unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&conn).unwrap();
+        load_docsets(&mut conn, &dir).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        let mut stmt = conn
+            .prepare("SELECT category FROM symbols ORDER BY id")
+            .unwrap();
+        let values = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(values, ["validation", "ai", "settings", "custom"]);
+    }
 
     #[test]
     fn loads_a_doc_set_into_symbols_and_sources() {

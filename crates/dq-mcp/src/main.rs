@@ -16,8 +16,8 @@ use std::io::{self, BufRead, Write};
 /// MCP protocol version we default to when the client doesn't pin one.
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
-const INSTRUCTIONS: &str = "dq is a local code+docs index. `search_index` runs BM25 full-text over \
-symbols and docs (kind='code'|'doc' to scope, site=<repo/set> to filter); `get_record` fetches a \
+const INSTRUCTIONS: &str = "dq is a local code+docs index. `search_index` fuses BM25 full-text with \
+semantic vectors over docs (mode='lexical' for exact names; kind='code'|'doc' to scope, site=<repo/set> to filter); `get_record` fetches a \
 record's full body by url; `fetch_doc_page` re-fetches a doc record's live page (only a url already in \
 the index, for a truncated or stale stored body); `goto_definition`/`find_references` are go-to-definition and \
 find-references; `grep_source`/`ast_query` are regex and tree-sitter search over raw source; \

@@ -1,4 +1,4 @@
-use dq_sql::{cache_root, db, db_path, index, query};
+use dq_sql::{cache_root, db, db_path, index, query, vectors};
 use std::path::PathBuf;
 
 fn main() {
@@ -15,6 +15,7 @@ fn main() {
     match args[0].as_str() {
         "index" => cmd_index(&args[1..]),
         "rebuild" => cmd_rebuild(&args[1..]),
+        "embed" => cmd_embed(),
         "def" => cmd_def(&args[1..], json),
         "refs" => cmd_refs(&args[1..], json),
         "search" => cmd_search(&args[1..], json),
@@ -94,13 +95,20 @@ fn cmd_rebuild(args: &[String]) {
     let stats = query_or_exit(index::index_all(&mut conn, &cache_root()), "rebuild(code)");
     let root = dq_sql::docs::docs_root(flag(args, "--docs-root"));
     match dq_sql::docs::load_docsets(&mut conn, &root) {
-        Ok(n) => eprintln!(
-            "rebuild: {} repos indexed, {} unchanged; {} doc records from {}",
-            stats.indexed,
-            stats.skipped,
-            n,
-            root.display()
-        ),
+        Ok(n) => {
+            eprintln!(
+                "rebuild: {} repos indexed, {} unchanged; {} doc records from {}",
+                stats.indexed,
+                stats.skipped,
+                n,
+                root.display()
+            );
+            // Vectors are an addition to BM25, not a requirement: a model that can't
+            // load leaves lexical search intact, so this warns instead of failing.
+            if let Err(e) = embed_docs(&mut conn) {
+                eprintln!("rebuild: doc vectors skipped — {e}; search stays lexical");
+            }
+        }
         Err(e) => {
             eprintln!(
                 "rebuild: code indexed ({} repos) but docs failed: {e}",
@@ -108,6 +116,66 @@ fn cmd_rebuild(args: &[String]) {
             );
             eprintln!("  (set --docs-root <dq-toolkit checkout> or $DQ_DOCS_ROOT)");
             std::process::exit(1);
+        }
+    }
+}
+
+/// Give every doc record a vector (see `dq_sql::vectors::sync`) and report the counts.
+fn embed_docs(conn: &mut rusqlite::Connection) -> Result<(), String> {
+    let emb = vectors::Embedder::load()?;
+    let s = vectors::sync(conn, emb.id(), Some(&emb)).map_err(|e| e.to_string())?;
+    eprintln!(
+        "embed: {} doc vectors via {} — {} embedded, {} from cache, {} already present",
+        s.present + s.cached + s.embedded,
+        emb.id(),
+        s.embedded,
+        s.cached,
+        s.present
+    );
+    Ok(())
+}
+
+fn cmd_embed() {
+    let mut conn = open_db();
+    if let Err(e) = embed_docs(&mut conn) {
+        eprintln!("dq-sql embed: {e}");
+        std::process::exit(1);
+    }
+}
+
+/// The search mode: `--mode`, else `$DQ_SEARCH_MODE`, else hybrid.
+fn search_mode(args: &[String]) -> query::SearchMode {
+    let raw = flag(args, "--mode").map(str::to_string).or_else(|| {
+        std::env::var("DQ_SEARCH_MODE")
+            .ok()
+            .filter(|s| !s.is_empty())
+    });
+    match raw {
+        None => query::SearchMode::Hybrid,
+        Some(m) => m.parse().unwrap_or_else(|e: String| {
+            eprintln!("dq-sql search: {e}");
+            std::process::exit(1);
+        }),
+    }
+}
+
+/// The query's embedding, when `mode` has a vector side and vectors exist under the
+/// filters; `None` (lexical) otherwise, with a note when the model fails to load.
+fn query_vector(
+    conn: &rusqlite::Connection,
+    mode: query::SearchMode,
+    query_str: &str,
+    site: Option<&str>,
+    kind: Option<&str>,
+) -> Option<Vec<f32>> {
+    if !query::wants_vectors(mode, kind) || !vectors::has_vectors(conn, site) {
+        return None;
+    }
+    match vectors::Embedder::load() {
+        Ok(emb) => Some(emb.encode_query(query_str)),
+        Err(e) => {
+            eprintln!("dq-sql search: {e}; using lexical");
+            None
         }
     }
 }
@@ -265,7 +333,9 @@ fn cmd_refs(args: &[String], json: bool) {
 fn cmd_search(args: &[String], json: bool) {
     let query_str = positional_args(args).join(" ");
     if query_str.is_empty() {
-        eprintln!("usage: dq-sql search <query> [--site r] [-k n] [--offset n]");
+        eprintln!(
+            "usage: dq-sql search <query> [--site r] [--mode lexical|hybrid|vector] [-k n] [--offset n]"
+        );
         std::process::exit(1);
     }
     let limit = flag(args, "-k")
@@ -275,13 +345,23 @@ fn cmd_search(args: &[String], json: bool) {
     let offset = flag(args, "--offset")
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
+    let mode = search_mode(args);
+    let (site, kind) = (flag(args, "--site"), flag(args, "--kind"));
     let conn = open_db();
+    let qv = query_vector(&conn, mode, &query_str, site, kind);
+    let used = if qv.is_some() {
+        mode
+    } else {
+        query::SearchMode::Lexical
+    };
     let (hits, total) = query_or_exit(
-        query::search(
+        query::search_with(
             &conn,
             &query_str,
-            flag(args, "--site"),
-            flag(args, "--kind"),
+            qv.as_deref(),
+            used,
+            site,
+            kind,
             flag(args, "--category"),
             limit,
             offset,
@@ -295,8 +375,10 @@ fn cmd_search(args: &[String], json: bool) {
     if json {
         println!(
             "{}",
-            serde_json::to_string(&serde_json::json!({"results": json_rows, "total": total}))
-                .unwrap_or_default()
+            serde_json::to_string(
+                &serde_json::json!({"results": json_rows, "total": total, "mode": used.as_str()})
+            )
+            .unwrap_or_default()
         );
     } else {
         let table_rows: Vec<Vec<String>> = hits
@@ -395,7 +477,14 @@ fn cmd_fetch(args: &[String], json: bool) {
 /// mistaken for that value. Unknown `-`-prefixed tokens are treated as positional.
 fn positional_args(args: &[String]) -> Vec<&str> {
     const VALUE_FLAGS: &[&str] = &[
-        "--site", "-k", "--limit", "--lang", "--kind", "--category", "--offset",
+        "--site",
+        "-k",
+        "--limit",
+        "--lang",
+        "--kind",
+        "--category",
+        "--offset",
+        "--mode",
     ];
     const BOOL_FLAGS: &[&str] = &["--json", "--context"];
     let mut out = Vec::new();
@@ -652,7 +741,11 @@ fn usage() {
     eprintln!(
         "  dq-sql rebuild [--docs-root <dir>]  Repopulate code (clones) AND docs (data/*.jsonl)"
     );
-    eprintln!("  dq-sql search <q> [--site r] [--kind code|doc] [-k n] [--offset n] [--json]");
+    eprintln!(
+        "  dq-sql embed                   Embed doc records into vectors (rebuild does this too)"
+    );
+    eprintln!("  dq-sql search <q> [--site r] [--kind code|doc] [--mode lexical|hybrid|vector] [-k n] [--offset n] [--json]");
+    eprintln!("                                 Default mode: $DQ_SEARCH_MODE, else hybrid (lexical when no vectors)");
     eprintln!("  dq-sql get <url> [--json]      Fetch a record's full body by url");
     eprintln!("  dq-sql fetch <url> [--json]    Live-fetch a doc page (only a url already indexed as a doc record)");
     eprintln!("  dq-sql def <name> [--json]");
@@ -687,6 +780,9 @@ mod tests {
         // Boolean flags drop without eating the next token.
         let a = args(&["name", "--context", "--json"]);
         assert_eq!(positional_args(&a), vec!["name"]);
+        // `--mode`'s value is the mode, not a query word.
+        let a = args(&["hooks", "--mode", "lexical"]);
+        assert_eq!(positional_args(&a), vec!["hooks"]);
     }
 
     #[test]

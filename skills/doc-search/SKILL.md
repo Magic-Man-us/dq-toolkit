@@ -32,7 +32,7 @@ A fork costs ~10k tokens of setup; recall is ~6ms. So:
 
 The key calls:
 
-- `mcp__plugin_dq-toolkit_dq__search_index(query, kind="doc", site?, category?, limit?, offset?, full?, max_chars?)` - ranked hits, each with a match-centered `snippet`, a `truncated` flag, and a `url`; `offset` pages deeper and `total` reports the full match count. Ranking is BM25 full-text (lexical only - no semantic/vector mode).
+- `mcp__plugin_dq-toolkit_dq__search_index(query, kind="doc", site?, category?, limit?, offset?, full?, max_chars?)` - ranked hits, each with a match-centered `snippet`, a `truncated` flag, and a `url`; `offset` pages deeper and `total` reports the full match count. Ranking defaults to `mode="hybrid"`: BM25 fused with semantic vectors over doc records, so a paraphrase can find a page that names the idea differently. Pass `mode="lexical"` for exact API names and identifiers; the result's `mode` says which ran (it falls back to lexical when no vectors are stored).
 - Pass `full=True` to get each truncated hit's complete `body` inline; otherwise, if a hit's `truncated` is true, call `mcp__plugin_dq-toolkit_dq__get_record(url)` for the full body. To pull several bodies at once, `mcp__plugin_dq-toolkit_dq__get_records(urls)`.
 - `get_record(url)` returns the *stored* body; when that record looks stale or its stored body is itself truncated, `mcp__plugin_dq-toolkit_dq__fetch_doc_page(url)` re-fetches that page's **live** text (cleaned to readable form). Only a url already in the index (paste it verbatim from a hit) - it refuses non-record and non-public addresses, and won't discover new pages.
 - `mcp__plugin_dq-toolkit_dq__list_sources(kind="doc")` - list installed doc sets.

@@ -11,9 +11,9 @@ mcp__plugin_dq-toolkit_dq__search_index("plugin skills SKILL.md frontmatter", si
 mcp__plugin_dq-toolkit_dq__list_sources(kind="doc")
 ```
 
-For a concept/intent query, put the salient identifiers in the query string - search is BM25
-lexical, so it matches terms the docs contain, not paraphrases. Split a broad question into
-the specific names involved and search them separately.
+For a concept/intent query, the default hybrid mode tolerates paraphrase, but salient
+identifiers in the query string still rank best. Split a broad question into the specific
+names involved and search them separately, and use `mode="lexical"` when you know the exact name.
 
 ## Scoped By Set
 

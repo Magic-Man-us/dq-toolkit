@@ -84,7 +84,7 @@ flowchart LR
 
 **Docs:** `dq-ingest` fetches and normalizes documentation into `data/*.jsonl`. [config/doc_sets.toml](config/doc_sets.toml) groups those files into named sets. `dq-sql rebuild` loads them into `code.db` as `kind='doc'` rows.
 
-**Query:** the agent calls the dq MCP tools (`search_index`, `get_record`, `goto_definition`, `find_references`, `explore_symbol`, `grep_source`, `ast_query`, …); each maps to a `dq-sql` subcommand and returns its JSON. Everything is read-only except `fetch_doc_page`, which live-fetches a doc page — but only a url already present in the index. Search is offline; only ingest/refresh and `fetch_doc_page` touch the network.
+**Query:** the agent calls the dq MCP tools (`search_index`, `get_record`, `goto_definition`, `find_references`, `explore_symbol`, `grep_source`, `ast_query`, …); each maps to a `dq-sql` subcommand and returns its JSON. Everything is read-only except `fetch_doc_page`, which live-fetches a doc page — but only a url already present in the index. Search is offline; only ingest/refresh, `fetch_doc_page`, and the one-time embedding-model download (first `rebuild`/`embed`) touch the network.
 
 ### The binaries
 
@@ -125,6 +125,10 @@ dq-sql sources --kind doc   # list installed doc sets
 
 Search uses FTS5 with porter stemming (so "validators" matches "validate"), ranks title/signature matches above body mentions, and falls back from strict AND to OR when a multi-word query would otherwise return nothing.
 
+Doc records also carry a semantic vector, stored in [sqlite-vec](https://github.com/asg017/sqlite-vec) and made by a static [model2vec](https://github.com/MinishLab/model2vec-rs) model (default `minishlab/potion-base-8M`, override with `$DQ_EMBED_MODEL`). By default `search` runs **hybrid**: the BM25 candidates and the nearest doc vectors are fused by reciprocal rank, so a question phrased differently from the page still finds it: "persist agent state to disk" reaches strands' session-management and state pages, which BM25 alone does not return. `--mode lexical` is BM25 only, which is right for exact identifiers, and `--mode vector` is vectors only. Code symbols are always matched lexically. Every mode falls back to lexical when no vectors are stored or the model can't load, and `--json` output reports the `mode` that actually ran. `$DQ_SEARCH_MODE` sets the default mode.
+
+`rebuild` embeds the doc records after loading them, and `dq-sql embed` does it on its own. The first run downloads the model (about 30 MB) into the Hugging Face cache. Vectors are cached by model and text, so a rebuild only re-embeds pages whose text changed.
+
 `dq-sql schema --json` inspects the layout:
 
 | Table | Purpose |
@@ -132,13 +136,16 @@ Search uses FTS5 with porter stemming (so "validators" matches "validate"), rank
 | `sources` | Registry of every doc set and code repo (`kind` = `doc` or `code`) |
 | `symbols` | One row per code symbol or doc section (FTS-searchable; structured columns for code) |
 | `symbols_fts` | FTS5 over `signature` and `body` (porter-stemmed) |
+| `symbols_vec` | sqlite-vec `vec0` table of doc-record vectors, partitioned by `repo` |
+| `embed_cache` | Vectors keyed by model and embedded text, so rebuilds skip unchanged pages |
 | `edges` | Symbol relationships: `inherits`, `contains` |
 | `defs` / `refs` | Definition and reference locations |
 
-The DB is a derived cache and self-heals to the current schema: if only derived objects drift (FTS table, indexes, views, triggers), `dq-sql` recreates just those in place — no re-clone, no re-index. Only a base-table change (or a foreign DB) triggers a full wipe-and-repopulate. Build/refresh:
+The DB is a derived cache and self-heals to the current schema: if only derived objects drift (FTS or vector table, indexes, views, triggers), `dq-sql` recreates just those in place — no re-clone, no re-index. Only a base-table change (or a foreign DB) triggers a full wipe-and-repopulate. Build/refresh:
 
 ```bash
-dq-sql rebuild                    # repopulate both: code (from clones) and docs (from data/*.jsonl)
+dq-sql rebuild                    # repopulate both: code (from clones) and docs (from data/*.jsonl), then embed docs
+dq-sql embed                      # (re)embed doc records only
 dq-sql index                      # code only, incremental, HEAD-gated (frequent path)
 dq-sql index --repo .             # index one working-tree repo, bypassing HEAD gate
 dq-scan refresh && dq-sql index   # full code refresh (clone cache + index)

@@ -101,6 +101,9 @@ fn tool_search(args: &Value) -> Result<Value, EngineError> {
     if let Some(category) = str_arg(args, "category") {
         flags.extend(["--category".into(), category]);
     }
+    if let Some(mode) = str_arg(args, "mode") {
+        flags.extend(["--mode".into(), mode]);
+    }
     flags.extend(["-k".into(), int_arg(args, "limit").unwrap_or(5).to_string()]);
     let offset = int_arg(args, "offset").unwrap_or(0);
     if offset > 0 {
@@ -299,7 +302,7 @@ pub fn definitions() -> Value {
     json!([
         {
             "name": "search_index",
-            "description": "Full-text search (BM25) over indexed symbols and docs. kind='code'|'doc' scopes; site filters to one repo/doc set; category filters docs by llms.txt section. limit/offset paginate (offset skips leading matches); `total` reports the full match count regardless of limit/offset. Pass full=true to get each truncated hit's complete `body` inline (no follow-up `get_record`); otherwise, if a hit's `truncated` is true, call `get_record` with its url. With full=true, max_chars caps each fetched body (capped hits keep truncated=true).",
+            "description": "Search indexed symbols and docs. mode='hybrid' (default) fuses BM25 with semantic vector search over doc records, so a paraphrase finds the page that names it differently; 'lexical' is BM25 only (exact names and identifiers); 'vector' is semantic only. Code symbols are always matched lexically, and every mode falls back to lexical when no vectors are stored; the result's `mode` says which ran. kind='code'|'doc' scopes; site filters to one repo/doc set; category filters docs by llms.txt section. limit/offset paginate (offset skips leading matches); `total` reports the full match count regardless of limit/offset. Pass full=true to get each truncated hit's complete `body` inline (no follow-up `get_record`); otherwise, if a hit's `truncated` is true, call `get_record` with its url. With full=true, max_chars caps each fetched body (capped hits keep truncated=true).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -307,6 +310,7 @@ pub fn definitions() -> Value {
                     "site": optional_site(),
                     "kind": { "type": "string", "enum": ["code", "doc"], "description": "Scope to code symbols or doc records" },
                     "category": { "type": "string", "description": "llms.txt section grouping (docs only)" },
+                    "mode": { "type": "string", "enum": ["hybrid", "lexical", "vector"], "default": "hybrid", "description": "Ranking: BM25 + vectors fused, BM25 only, or vectors only" },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 5, "description": "Max results" },
                     "offset": { "type": "integer", "minimum": 0, "default": 0, "description": "Leading matches to skip (page start)" },
                     "full": { "type": "boolean", "default": false, "description": "Resolve each truncated hit's full body inline (one extra engine call per truncated hit)" },

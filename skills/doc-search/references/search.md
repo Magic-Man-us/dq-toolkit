@@ -33,7 +33,10 @@ Use `site` to scope to a known set. Discover available sets with `list_repos()` 
 ## Search Semantics
 
 Searches `symbols_fts` (FTS5 over the `signature` and `body` columns - a record's `title`
-is stored in `signature`) using BM25.
+is stored in `signature`) using BM25, and in the default `mode="hybrid"` fuses that ranking
+with a KNN over doc-record vectors (`symbols_vec`, sqlite-vec) by weighted reciprocal rank,
+BM25 counting double. Rows sharing a url fuse as one document. `mode="lexical"` is BM25 alone;
+`mode="vector"` is the KNN alone. Code records have no vectors and always rank lexically.
 
 Tokenization is FTS5's stock `porter unicode61`: Unicode-aware, case-insensitive, with
 Porter stemming (so "validators" matches "validate"). Punctuation - including `_`, `#`, and

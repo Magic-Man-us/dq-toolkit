@@ -5,7 +5,7 @@ Runs each intent query through `dq-sql search` and checks where the relevant
 doc page lands. Reports Recall@1/@5/@10 and MRR overall and per-site. Reproducible
 — run unchanged before and after a retrieval change to measure the delta.
 
-Usage: scripts/search-eval.py [path/to/dq-sql]
+Usage: scripts/search-eval.py [path/to/dq-sql] [--mode lexical|hybrid|vector]
 """
 from __future__ import annotations
 
@@ -16,7 +16,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EVAL = ROOT / "eval" / "search_eval.json"
-BIN = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "bin" / "dq-sql")
+ARGS = sys.argv[1:]
+MODE = ARGS[ARGS.index("--mode") + 1] if "--mode" in ARGS else None
+POS = [a for i, a in enumerate(ARGS) if a != "--mode" and (i == 0 or ARGS[i - 1] != "--mode")]
+BIN = POS[0] if POS else str(ROOT / "bin" / "dq-sql")
 
 
 def page(url: str) -> str:
@@ -33,15 +36,17 @@ def rank(hits: list[dict], relevant: list[str]) -> int:
     return 0
 
 
-def search(query: str, site: str, k: int) -> list[dict]:
-    out = subprocess.run(
-        [BIN, "search", query, "--site", site, "-k", str(k), "--json"],
-        capture_output=True, text=True,
-    )
+def search(query: str, site: str, k: int) -> tuple[list[dict], str]:
+    """The hits, and the mode the engine reports it actually ran."""
+    cmd = [BIN, "search", query, "--site", site, "-k", str(k), "--json"]
+    if MODE:
+        cmd += ["--mode", MODE]
+    out = subprocess.run(cmd, capture_output=True, text=True)
     try:
-        return json.loads(out.stdout)["results"]
+        body = json.loads(out.stdout)
+        return body["results"], body.get("mode", "lexical")
     except (json.JSONDecodeError, KeyError):
-        return []
+        return [], "error"
 
 
 def main() -> int:
@@ -49,8 +54,10 @@ def main() -> int:
     k = spec.get("k", 10)
     buckets: dict[str, list[int]] = {}
     misses: list[str] = []
+    ran: set[str] = set()
     for item in spec["queries"]:
-        hits = search(item["q"], item["site"], k)
+        hits, used = search(item["q"], item["site"], k)
+        ran.add(used)
         r = rank(hits, item["relevant"])
         buckets.setdefault(item["site"], []).append(r)
         buckets.setdefault("ALL", []).append(r)
@@ -68,7 +75,7 @@ def main() -> int:
 
     # Print the binary's name, not its absolute path — the output is committed and
     # an absolute path would leak the author's home directory.
-    print(f"dq search eval — {Path(BIN).name}\n")
+    print(f"dq search eval — {Path(BIN).name}, mode {'/'.join(sorted(ran))}\n")
     for site in sorted(buckets):
         if site != "ALL":
             report(site, buckets[site])

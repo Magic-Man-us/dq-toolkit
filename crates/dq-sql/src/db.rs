@@ -65,6 +65,24 @@ CREATE TRIGGER IF NOT EXISTS symbols_au AFTER UPDATE ON symbols BEGIN
     INSERT INTO symbols_fts(rowid, signature, body) VALUES (new.id, new.signature, new.body);
 END;
 
+-- Doc-record vectors (see vectors.rs). The width must equal vectors::DIM.
+CREATE VIRTUAL TABLE IF NOT EXISTS symbols_vec USING vec0(
+    repo TEXT PARTITION KEY,
+    embedding float[256] distance_metric=cosine
+);
+CREATE TRIGGER IF NOT EXISTS symbols_vec_ad AFTER DELETE ON symbols WHEN old.kind = 'doc' BEGIN
+    DELETE FROM symbols_vec WHERE rowid = old.id;
+END;
+CREATE TRIGGER IF NOT EXISTS symbols_vec_au AFTER UPDATE ON symbols WHEN old.kind = 'doc' BEGIN
+    DELETE FROM symbols_vec WHERE rowid = old.id;
+END;
+-- Vectors by (model, text) key, so a rebuild that churns doc ids re-embeds nothing
+-- whose text is unchanged.
+CREATE TABLE IF NOT EXISTS embed_cache (
+    key TEXT PRIMARY KEY,
+    vec BLOB NOT NULL
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS defs (
     name TEXT NOT NULL, repo TEXT NOT NULL, path TEXT NOT NULL, lang TEXT NOT NULL DEFAULT 'other',
     line INTEGER NOT NULL, end_line INTEGER NOT NULL, kind TEXT NOT NULL
@@ -106,6 +124,7 @@ CREATE VIEW IF NOT EXISTS v_repos AS
 ";
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    crate::vectors::register(conn)?;
     conn.execute_batch(SCHEMA)
 }
 
@@ -142,7 +161,7 @@ fn expected_schema() -> &'static BTreeSet<(String, String)> {
     static EXPECTED: OnceLock<BTreeSet<(String, String)>> = OnceLock::new();
     EXPECTED.get_or_init(|| {
         let conn = Connection::open_in_memory().expect("in-memory db");
-        conn.execute_batch(SCHEMA).expect("build expected schema");
+        migrate(&conn).expect("build expected schema");
         schema_objects(&conn).expect("read expected schema")
     })
 }
@@ -225,7 +244,8 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         // Open once and classify against that connection — the common `Match`
         // path then returns it directly instead of re-opening and re-running the
         // full `CREATE … IF NOT EXISTS` DDL batch on every query.
-        let conn = Connection::open(path)?;
+        let mut conn = Connection::open(path)?;
+        crate::vectors::register(&conn)?;
         match classify(&conn) {
             Heal::Match => {
                 tune(&conn)?;
@@ -242,6 +262,9 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
                 }
                 migrate(&conn)?; // recreates dropped/missing objects with current SQL
                 conn.execute_batch("INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild');")?;
+                // Refill doc vectors a dropped symbols_vec lost, from the cache only:
+                // loading the model here would tax every command that opens the DB.
+                crate::vectors::sync(&mut conn, &crate::vectors::model_id(), None)?;
                 tune(&conn)?;
                 eprintln!(
                     "dq-sql: symbols_fts/derived schema healed in place — base data preserved"
@@ -264,6 +287,76 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     migrate(&conn)?;
     tune(&conn)?;
     Ok(conn)
+}
+
+#[cfg(test)]
+mod vec_heal_tests {
+    use super::*;
+
+    #[test]
+    fn a_db_without_vector_tables_heals_surgically_and_keeps_its_data() {
+        let dir = std::env::temp_dir().join(format!("dqheal_vec_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("code.db");
+        {
+            let c = open(&path).unwrap();
+            c.execute(
+                "INSERT INTO symbols(repo,path,signature,body,kind) VALUES('r','p','sig','hello','doc')",
+                [],
+            )
+            .unwrap();
+            // Shape it like a DB written before vectors existed.
+            c.execute_batch(
+                "DROP TRIGGER symbols_vec_ad; DROP TRIGGER symbols_vec_au;
+                 DROP TABLE symbols_vec; DROP TABLE embed_cache;",
+            )
+            .unwrap();
+        }
+        let c = open(&path).unwrap();
+        let n: i64 = c
+            .query_row("SELECT count(*) FROM symbols", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "adding vector tables must not wipe base data");
+        assert_eq!(&schema_objects(&c).unwrap(), expected_schema());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_vector_width_change_recreates_symbols_vec_and_refills_from_cache() {
+        let dir = std::env::temp_dir().join(format!("dqheal_dim_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("code.db");
+        let model = crate::vectors::model_id();
+        {
+            let c = open(&path).unwrap();
+            c.execute(
+                "INSERT INTO symbols(repo,path,signature,body,kind) VALUES('r','p','sig','hello','doc')",
+                [],
+            )
+            .unwrap();
+            let key = crate::vectors::cache_key(&model, &crate::vectors::doc_text("sig", "hello"));
+            let v = vec![0.5f32; crate::vectors::DIM];
+            c.execute(
+                "INSERT INTO embed_cache(key, vec) VALUES (?, ?)",
+                rusqlite::params![key, crate::vectors::to_blob(&v)],
+            )
+            .unwrap();
+            c.execute_batch(
+                "DROP TABLE symbols_vec;
+                 CREATE VIRTUAL TABLE symbols_vec USING vec0(repo TEXT PARTITION KEY, embedding float[8] distance_metric=cosine);",
+            )
+            .unwrap();
+        }
+        let c = open(&path).unwrap();
+        assert_eq!(&schema_objects(&c).unwrap(), expected_schema());
+        let n: i64 = c
+            .query_row("SELECT count(*) FROM symbols_vec", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 1, "the healed table is refilled from embed_cache");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]

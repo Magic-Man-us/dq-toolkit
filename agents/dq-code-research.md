@@ -88,7 +88,7 @@ records, never code (a code record's url is a `file#Lstart-Lend` handle, not htt
 
 ## What you can do
 
-- **Find code** - the dq tools are the primary surface: `search_index` (BM25 over symbols/docs),
+- **Find code** - the dq tools are the primary surface: `search_index` (BM25 over symbols/docs, fused with semantic vectors for docs),
   `goto_definition`/`find_references`/`explore_symbol` (definition, callers, both at once), `grep_source`/`ast_query` (regex / tree-sitter
   over raw source). Prefer `explore_symbol(name)` to get a definition with its full body plus references
   in one call.

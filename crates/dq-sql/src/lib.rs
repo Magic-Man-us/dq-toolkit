@@ -3,6 +3,7 @@ pub mod docs;
 pub mod index;
 pub mod io;
 pub mod query;
+pub mod vectors;
 
 use std::path::PathBuf;
 

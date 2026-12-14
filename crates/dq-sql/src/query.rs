@@ -357,27 +357,250 @@ pub fn search(
     limit: usize,
     offset: usize,
 ) -> rusqlite::Result<(Vec<SearchHit>, i64)> {
+    match match_expr(conn, query, site, kind, category)? {
+        Some((expr, total)) => run_fts(
+            conn, &expr, total, query, site, kind, category, limit, offset,
+        ),
+        None => Ok((Vec::new(), 0)),
+    }
+}
+
+/// The FTS expression a query searches with and its total: the AND of its tokens, or
+/// their OR when the AND matches nothing. `None` when neither matches.
+fn match_expr(
+    conn: &Connection,
+    query: &str,
+    site: Option<&str>,
+    kind: Option<&str>,
+    category: Option<&str>,
+) -> rusqlite::Result<Option<(String, i64)>> {
     let and_expr = fts_query(query);
     if and_expr.is_empty() {
-        return Ok((Vec::new(), 0));
+        return Ok(None);
     }
     // Decide the result-set expr by AND's TOTAL, not by an empty page: paging past
     // AND's end must return AND's tail/total, never fall through to the OR fallback.
-    // The chosen expr's total is computed here and threaded into run_fts so the count
-    // isn't run twice for the same expression.
+    // The chosen expr's total is returned so the count isn't run twice.
     let and_total = count_fts(conn, &and_expr, site, kind, category)?;
-    let (expr, total) = if and_total > 0 {
-        (and_expr, and_total)
-    } else {
-        let or_expr = fts_query_or(query);
-        if or_expr == and_expr {
-            // Single-token: AND == OR, AND total is 0, so the set is genuinely empty.
-            return Ok((Vec::new(), 0));
+    if and_total > 0 {
+        return Ok(Some((and_expr, and_total)));
+    }
+    let or_expr = fts_query_or(query);
+    if or_expr == and_expr {
+        // Single-token: AND == OR, AND total is 0, so the set is genuinely empty.
+        return Ok(None);
+    }
+    let or_total = count_fts(conn, &or_expr, site, kind, category)?;
+    Ok((or_total > 0).then_some((or_expr, or_total)))
+}
+
+/// How `search_with` ranks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchMode {
+    /// BM25 only.
+    Lexical,
+    /// BM25 and doc-vector KNN, fused by reciprocal rank.
+    Hybrid,
+    /// Doc-vector KNN only.
+    Vector,
+}
+
+impl SearchMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lexical => "lexical",
+            Self::Hybrid => "hybrid",
+            Self::Vector => "vector",
         }
-        let or_total = count_fts(conn, &or_expr, site, kind, category)?;
-        (or_expr, or_total)
+    }
+}
+
+impl std::str::FromStr for SearchMode {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        match s {
+            "lexical" => Ok(Self::Lexical),
+            "hybrid" => Ok(Self::Hybrid),
+            "vector" => Ok(Self::Vector),
+            other => Err(format!(
+                "unknown search mode '{other}' (lexical|hybrid|vector)"
+            )),
+        }
+    }
+}
+
+/// Reciprocal-rank-fusion constant: the standard 60, which damps the head of each
+/// list so one ranker's first hit can't outvote agreement lower down.
+const RRF_K: f64 = 60.0;
+/// BM25's vote relative to the vector side's. Above 1 so an exact name or identifier
+/// match keeps its place; on `eval/search_eval.json` weights of 1.5 to 2 beat equal
+/// weighting at every pool size tried, and 2 is the more conservative choice.
+const LEXICAL_WEIGHT: f64 = 2.0;
+/// Candidates taken from each ranker before fusion (more when paging deeper).
+const POOL: usize = 50;
+
+/// Whether a search with these filters has a vector side at all: vectors cover doc
+/// records only, so a code-scoped search never does.
+pub fn wants_vectors(mode: SearchMode, kind: Option<&str>) -> bool {
+    mode != SearchMode::Lexical && kind != Some("code")
+}
+
+/// Search in `mode`. `query_vec` is the query's embedding; without one (no model, or no
+/// vectors stored) every mode degrades to lexical, so a caller can always pass the mode
+/// it wants. Hybrid `total` is the larger of the lexical match count and the fused
+/// candidate count; vector `total` is the candidate count.
+#[allow(clippy::too_many_arguments)]
+pub fn search_with(
+    conn: &Connection,
+    query: &str,
+    query_vec: Option<&[f32]>,
+    mode: SearchMode,
+    site: Option<&str>,
+    kind: Option<&str>,
+    category: Option<&str>,
+    limit: usize,
+    offset: usize,
+) -> rusqlite::Result<(Vec<SearchHit>, i64)> {
+    let qv = match query_vec {
+        Some(v) if wants_vectors(mode, kind) && !query.trim().is_empty() => v,
+        _ => return search(conn, query, site, kind, category, limit, offset),
     };
-    run_fts(conn, &expr, total, query, site, kind, category, limit, offset)
+    let limit = limit.clamp(1, 50);
+    let pool = POOL.max(offset + limit);
+    let dense = vector_ids(conn, qv, site, kind, category, pool)?;
+    let (ranked, total): (Vec<Candidate>, i64) = if mode == SearchMode::Vector {
+        let deduped = rrf(&[(1.0, &dense)]);
+        let n = deduped.len() as i64;
+        (deduped, n)
+    } else {
+        let (lexical, lex_total) = match match_expr(conn, query, site, kind, category)? {
+            Some((expr, total)) => (lexical_ids(conn, &expr, site, kind, category, pool)?, total),
+            None => (Vec::new(), 0),
+        };
+        let fused = rrf(&[(LEXICAL_WEIGHT, &lexical), (1.0, &dense)]);
+        let n = (fused.len() as i64).max(lex_total);
+        (fused, n)
+    };
+    let ranked: Vec<i64> = ranked.into_iter().map(|c| c.id).collect();
+    let page: Vec<i64> = ranked.into_iter().skip(offset).take(limit).collect();
+    Ok((hits_by_ids(conn, &page, query)?, total))
+}
+
+/// A ranked search candidate: its row and the url it fuses on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Candidate {
+    id: i64,
+    url: String,
+}
+
+impl Candidate {
+    /// What fusion treats as one document: its url, so a page stored twice (doc sets
+    /// that overlap) gathers both rankers' votes. Rows without a url fuse on their id.
+    fn key(&self) -> String {
+        if self.url.is_empty() {
+            format!("#{}", self.id)
+        } else {
+            self.url.clone()
+        }
+    }
+}
+
+/// The top `n` BM25 matches for `expr`, best first.
+fn lexical_ids(
+    conn: &Connection,
+    expr: &str,
+    site: Option<&str>,
+    kind: Option<&str>,
+    category: Option<&str>,
+    n: usize,
+) -> rusqlite::Result<Vec<Candidate>> {
+    let mut sql = String::from(
+        "SELECT s.id, s.url FROM symbols_fts CROSS JOIN symbols s ON s.id = symbols_fts.rowid \
+         WHERE symbols_fts MATCH ?",
+    );
+    let mut binds: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(expr.to_string())];
+    push_filters(&mut sql, &mut binds, site, kind, category);
+    sql.push_str(" ORDER BY bm25(symbols_fts, 10.0, 1.0), s.id LIMIT ?");
+    binds.push(Box::new(n as i64));
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(
+        rusqlite::params_from_iter(binds.iter().map(|b| b.as_ref())),
+        |r| {
+            Ok(Candidate {
+                id: r.get(0)?,
+                url: r.get(1)?,
+            })
+        },
+    )?;
+    rows.collect()
+}
+
+/// The `n` doc records nearest `qv`, nearest first, under the same filters as the
+/// lexical side. `site` narrows the KNN itself (vectors are partitioned by repo); a
+/// `category` filter is applied after it, so it can return fewer than `n`.
+fn vector_ids(
+    conn: &Connection,
+    qv: &[f32],
+    site: Option<&str>,
+    kind: Option<&str>,
+    category: Option<&str>,
+    n: usize,
+) -> rusqlite::Result<Vec<Candidate>> {
+    if kind == Some("code") {
+        return Ok(Vec::new());
+    }
+    let ids = crate::vectors::knn(conn, qv, site, n)?;
+    let mut stmt = conn.prepare("SELECT url, category FROM symbols WHERE id = ?")?;
+    let mut kept = Vec::with_capacity(ids.len());
+    for id in ids {
+        let row = stmt.query_row([id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        });
+        let (url, cat) = match row {
+            Ok(v) => v,
+            Err(rusqlite::Error::QueryReturnedNoRows) => continue,
+            Err(e) => return Err(e),
+        };
+        if category.is_none_or(|want| cat.as_deref() == Some(want)) {
+            kept.push(Candidate { id, url });
+        }
+    }
+    Ok(kept)
+}
+
+/// Fuse best-first candidate lists by weighted reciprocal rank: each list adds
+/// `weight / (RRF_K + rank)` to a document (see [`Candidate::key`]), and the document
+/// is shown by the first row that ranked it — the earliest list's best. Ties go to the
+/// lower row id, so the order is deterministic across page queries.
+fn rrf(lists: &[(f64, &[Candidate])]) -> Vec<Candidate> {
+    let mut docs: std::collections::HashMap<String, (f64, Candidate)> =
+        std::collections::HashMap::new();
+    for (weight, list) in lists {
+        for (rank, c) in list.iter().enumerate() {
+            let add = weight / (RRF_K + rank as f64 + 1.0);
+            docs.entry(c.key())
+                .and_modify(|d| d.0 += add)
+                .or_insert_with(|| (add, c.clone()));
+        }
+    }
+    let mut ranked: Vec<(f64, Candidate)> = docs.into_values().collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
+    ranked.into_iter().map(|(_, c)| c).collect()
+}
+
+/// Hits for `ids`, in that order; ids with no row are skipped.
+fn hits_by_ids(conn: &Connection, ids: &[i64], query: &str) -> rusqlite::Result<Vec<SearchHit>> {
+    let mut stmt =
+        conn.prepare("SELECT repo, path, lang, signature, url, body FROM symbols WHERE id = ?")?;
+    let mut hits = Vec::with_capacity(ids.len());
+    for id in ids {
+        match stmt.query_row([id], |r| hit_from_row(r, query)) {
+            Ok(h) => hits.push(h),
+            Err(rusqlite::Error::QueryReturnedNoRows) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(hits)
 }
 
 /// Count all rows matching `match_expr` under the same site/kind/category filters,
@@ -429,6 +652,27 @@ fn push_filters(
     }
 }
 
+/// A `SearchHit` from a `(repo, path, lang, signature, url, body)` row.
+fn hit_from_row(r: &rusqlite::Row, query: &str) -> rusqlite::Result<SearchHit> {
+    let url: String = r.get(4)?;
+    let body: String = r.get(5)?;
+    let (snippet, truncated) = excerpt(&body, query, EXCERPT_CHARS);
+    Ok(SearchHit {
+        repo: r.get(0)?,
+        path: r.get(1)?,
+        lang: r.get(2)?,
+        signature: r.get(3)?,
+        retrieve: if safe_retrieve_handle(&url) {
+            format!("get(\"{url}\")")
+        } else {
+            String::new()
+        },
+        url,
+        snippet,
+        truncated,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_fts(
     conn: &Connection,
@@ -443,25 +687,7 @@ fn run_fts(
 ) -> rusqlite::Result<(Vec<SearchHit>, i64)> {
     let k = limit.clamp(1, 50) as i64;
     let off = offset as i64;
-    let map = |r: &rusqlite::Row| -> rusqlite::Result<SearchHit> {
-        let url: String = r.get(4)?;
-        let body: String = r.get(5)?;
-        let (snippet, truncated) = excerpt(&body, query, EXCERPT_CHARS);
-        Ok(SearchHit {
-            repo: r.get(0)?,
-            path: r.get(1)?,
-            lang: r.get(2)?,
-            signature: r.get(3)?,
-            retrieve: if safe_retrieve_handle(&url) {
-                format!("get(\"{url}\")")
-            } else {
-                String::new()
-            },
-            url,
-            snippet,
-            truncated,
-        })
-    };
+    let map = |r: &rusqlite::Row| hit_from_row(r, query);
     // Select the full body and build a match-centered excerpt in Rust: SQLite's snippet()
     // caps at 64 tokens, too short for a signature, and gives no truncation signal.
     // bm25 weights: signature (col 0) 10× body (col 1) so name/title matches rank first.
@@ -894,5 +1120,227 @@ mod tests {
         let (page0, total0) = search(&c, "alpha beta", None, None, None, 5, 0).unwrap();
         assert_eq!(page0.len(), 2, "OR fallback returns rows matching any token");
         assert_eq!(total0, 2, "total is the OR set's total");
+    }
+
+    fn docs_with_vectors() -> (rusqlite::Connection, Vec<i64>) {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::db::migrate(&c).unwrap();
+        let rows = [
+            (
+                "site",
+                "Hooks",
+                "run a shell command after each tool call",
+                "guide",
+            ),
+            (
+                "site",
+                "Permissions",
+                "allow and deny rules for tools",
+                "guide",
+            ),
+            (
+                "site",
+                "Settings",
+                "configure hooks in settings json",
+                "ref",
+            ),
+            (
+                "other",
+                "Hooks elsewhere",
+                "hooks in another doc set",
+                "guide",
+            ),
+        ];
+        let mut ids = Vec::new();
+        for (i, (repo, sig, body, cat)) in rows.iter().enumerate() {
+            c.execute(
+                "INSERT INTO symbols(repo,path,signature,body,url,kind,category) VALUES(?1,'p',?2,?3,?4,'doc',?5)",
+                params![repo, sig, body, format!("https://d/{i}"), cat],
+            )
+            .unwrap();
+            let id = c.last_insert_rowid();
+            let mut v = vec![0.0f32; crate::vectors::DIM];
+            v[i] = 1.0;
+            c.execute(
+                "INSERT INTO symbols_vec(rowid, repo, embedding) VALUES (?,?,?)",
+                params![id, repo, crate::vectors::to_blob(&v)],
+            )
+            .unwrap();
+            ids.push(id);
+        }
+        (c, ids)
+    }
+
+    fn axis(i: usize) -> Vec<f32> {
+        let mut v = vec![0.0f32; crate::vectors::DIM];
+        v[i] = 1.0;
+        v
+    }
+
+    #[test]
+    fn vector_mode_finds_a_paraphrase_bm25_misses() {
+        let (c, _) = docs_with_vectors();
+        // No lexical overlap with "Permissions"; its vector is axis 1.
+        let (lex, _) = search(&c, "who may do what", Some("site"), None, None, 5, 0).unwrap();
+        assert!(lex.is_empty());
+        let (hits, total) = search_with(
+            &c,
+            "who may do what",
+            Some(&axis(1)),
+            SearchMode::Vector,
+            Some("site"),
+            None,
+            None,
+            1,
+            0,
+        )
+        .unwrap();
+        assert_eq!(hits[0].signature, "Permissions");
+        assert_eq!(total, 3, "site partition holds three vectors");
+    }
+
+    #[test]
+    fn hybrid_ranks_agreement_first_and_keeps_lexical_only_hits() {
+        let (c, _) = docs_with_vectors();
+        // "hooks" matches Hooks and Settings lexically; the vector points at Hooks.
+        let (hits, total) = search_with(
+            &c,
+            "hooks",
+            Some(&axis(0)),
+            SearchMode::Hybrid,
+            Some("site"),
+            None,
+            None,
+            5,
+            0,
+        )
+        .unwrap();
+        let sigs: Vec<&str> = hits.iter().map(|h| h.signature.as_str()).collect();
+        assert_eq!(sigs[0], "Hooks", "{sigs:?}");
+        assert!(sigs.contains(&"Settings"));
+        assert!(
+            !sigs.contains(&"Hooks elsewhere"),
+            "site filter applies to both sides"
+        );
+        assert_eq!(total, 3);
+    }
+
+    #[test]
+    fn hybrid_pages_without_repeats() {
+        let (c, _) = docs_with_vectors();
+        let page = |off| {
+            search_with(
+                &c,
+                "hooks",
+                Some(&axis(0)),
+                SearchMode::Hybrid,
+                Some("site"),
+                None,
+                None,
+                1,
+                off,
+            )
+            .unwrap()
+            .0
+            .into_iter()
+            .map(|h| h.url)
+            .collect::<Vec<_>>()
+        };
+        let all: Vec<String> = (0..3).flat_map(page).collect();
+        let uniq: std::collections::HashSet<&String> = all.iter().collect();
+        assert_eq!(all.len(), 3);
+        assert_eq!(uniq.len(), 3);
+    }
+
+    #[test]
+    fn hybrid_degrades_to_lexical_without_a_query_vector_or_for_code() {
+        let (c, _) = docs_with_vectors();
+        let lex = search(&c, "hooks", None, None, None, 5, 0).unwrap();
+        let none = search_with(
+            &c,
+            "hooks",
+            None,
+            SearchMode::Hybrid,
+            None,
+            None,
+            None,
+            5,
+            0,
+        )
+        .unwrap();
+        assert_eq!(lex.0.len(), none.0.len());
+        assert_eq!(lex.1, none.1);
+        let code = search_with(
+            &c,
+            "hooks",
+            Some(&axis(0)),
+            SearchMode::Vector,
+            None,
+            Some("code"),
+            None,
+            5,
+            0,
+        )
+        .unwrap();
+        assert!(code.0.is_empty(), "no code rows, and code has no vectors");
+    }
+
+    #[test]
+    fn vector_side_honors_category() {
+        let (c, _) = docs_with_vectors();
+        let (hits, _) = search_with(
+            &c,
+            "anything",
+            Some(&axis(2)),
+            SearchMode::Vector,
+            Some("site"),
+            None,
+            Some("guide"),
+            5,
+            0,
+        )
+        .unwrap();
+        assert!(hits.iter().all(|h| h.signature != "Settings"));
+        assert_eq!(hits.len(), 2);
+    }
+
+    #[test]
+    fn rrf_rewards_agreement_and_breaks_ties_by_id() {
+        let c = |id: i64, url: &str| Candidate {
+            id,
+            url: url.into(),
+        };
+        let ids = |v: Vec<Candidate>| v.into_iter().map(|c| c.id).collect::<Vec<_>>();
+        let (a, b, d) = (c(1, "a"), c(2, "b"), c(3, "d"));
+        // Equal weights: 1 and 3 tie (ranks 1+3 each) and both edge out 2 (ranks 2+2).
+        let l1 = [a.clone(), b.clone(), d.clone()];
+        let l2 = [d.clone(), b.clone(), a.clone()];
+        assert_eq!(ids(rrf(&[(1.0, &l1), (1.0, &l2)])), vec![1, 3, 2]);
+        // Agreement outranks a single list's head.
+        assert_eq!(
+            ids(rrf(&[
+                (1.0, &[a.clone(), b.clone()]),
+                (1.0, std::slice::from_ref(&b))
+            ])),
+            vec![2, 1]
+        );
+        // A heavier first list decides a disagreement between heads.
+        assert_eq!(
+            ids(rrf(&[
+                (2.0, &[a.clone(), b.clone()]),
+                (1.0, &[b.clone(), a.clone()])
+            ])),
+            vec![1, 2]
+        );
+        // Two rows of one url are one document, shown by the first row that ranked it.
+        let dup = [c(9, "a")];
+        assert_eq!(
+            ids(rrf(&[(1.0, &[a.clone(), b.clone()]), (1.0, &dup)])),
+            vec![1, 2]
+        );
+        // Rows without a url stay distinct.
+        assert_eq!(rrf(&[(1.0, &[c(4, ""), c(5, "")])]).len(), 2);
+        assert!("bogus".parse::<SearchMode>().is_err());
+        assert_eq!("hybrid".parse::<SearchMode>(), Ok(SearchMode::Hybrid));
     }
 }

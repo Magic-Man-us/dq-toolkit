@@ -1,25 +1,62 @@
-lexical eval — 18 queries, k=10 (search is lexical/BM25 only; vector/hybrid removed in the Rust port)
-captured after excluding changelog/version-history pages from the doc sets
+search eval — 18 queries, k=10, one index, three modes (dq-sql search --mode)
+doc vectors: minishlab/potion-base-8M (256-dim); hybrid = weighted RRF, BM25 x2, pools of 50, fused per url
 
-dq search eval — dq-sql
+dq search eval — dq-sql, mode lexical
 
-  claude-code   R@1 40.0%   R@5 70.0%   R@10 80.0%   MRR 0.519   (n=10)
+  claude-code   R@1 50.0%   R@5 70.0%   R@10 80.0%   MRR 0.596   (n=10)
   strands       R@1 37.5%   R@5 50.0%   R@10 75.0%   MRR 0.438   (n=8)
   ------------------------------------------------------------
-  ALL           R@1 38.9%   R@5 61.1%   R@10 77.8%   MRR 0.483   (n=18)
+  ALL           R@1 44.4%   R@5 61.1%   R@10 77.8%   MRR 0.526   (n=18)
 
 misses / weak (rank 0 or >5):
   rank >10: [claude-code] run a command automatically after each edit
-        got: code.claude.com/docs/en/desktop#configure-preview-servers
+        got: code.claude.com/docs/en/desktop-quickstart#now-what
   rank >10: [claude-code] only allow claude to touch certain folders
         got: code.claude.com/docs/en/headless#auto-approve-tools
-  rank 9: [claude-code] review a change before applying it
+  rank 8: [claude-code] review a change before applying it
         got: code.claude.com/docs/en/code-review#review-a-diff-locally
-  rank 8: [strands] pause and get human approval mid-run
+  rank 7: [strands] pause and get human approval mid-run
         got: strandsagents.com/docs/user-guide/concepts/agents/interventions/index#preemptive-approval-agent-doesnt-pause
   rank >10: [strands] persist agent state to disk
         got: strandsagents.com/docs/api/python/strands.vended_interventions.cedar.cedar_authorization/index#cedarauthorization
   rank >10: [strands] get structured typed output back
         got: strandsagents.com/docs/api/python/strands.models.model/index#model
-  rank 8: [strands] pick which LLM provider to use
-        got: strandsagents.com/docs/user-guide/build-with-ai/index#when-to-use-llmstxt
+  rank 9: [strands] pick which LLM provider to use
+        got: strandsagents.com/docs/api/python/strands.vended_plugins.steering.handlers.llm.llm_handler/index
+
+dq search eval — dq-sql, mode hybrid
+
+  claude-code   R@1 50.0%   R@5 70.0%   R@10 80.0%   MRR 0.596   (n=10)
+  strands       R@1 37.5%   R@5 100.0%   R@10 100.0%   MRR 0.646   (n=8)
+  ------------------------------------------------------------
+  ALL           R@1 44.4%   R@5 83.3%   R@10 88.9%   MRR 0.618   (n=18)
+
+misses / weak (rank 0 or >5):
+  rank >10: [claude-code] run a command automatically after each edit
+        got: code.claude.com/docs/en/desktop#configure-preview-servers
+  rank >10: [claude-code] only allow claude to touch certain folders
+        got: code.claude.com/docs/en/common-workflows#work-in-notes-and-non-code-folders
+  rank 8: [claude-code] review a change before applying it
+        got: code.claude.com/docs/en/code-review#review-a-diff-locally
+
+dq search eval — dq-sql, mode vector
+
+  claude-code   R@1 10.0%   R@5 50.0%   R@10 60.0%   MRR 0.230   (n=10)
+  strands       R@1 50.0%   R@5 87.5%   R@10 100.0%   MRR 0.641   (n=8)
+  ------------------------------------------------------------
+  ALL           R@1 27.8%   R@5 66.7%   R@10 77.8%   MRR 0.412   (n=18)
+
+misses / weak (rank 0 or >5):
+  rank >10: [claude-code] stop the model before it runs a shell command
+        got: code.claude.com/docs/en/interactive-mode#background-bash-commands
+  rank 10: [claude-code] run a command automatically after each edit
+        got: code.claude.com/docs/en/commands#commands
+  rank >10: [claude-code] only allow claude to touch certain folders
+        got: code.claude.com/docs/en/slack#sessions-not-starting
+  rank >10: [claude-code] show custom info in the prompt line
+        got: github.com/anthropics/claude-code-action/blob/main/docs/faq.md#old-v0x
+  rank >10: [claude-code] review a change before applying it
+        got: github.com/anthropics/claude-code/blob/main/plugins/hookify/skills/writing-rules/SKILL.md#refining-a-rule
+  rank 8: [strands] define a function the agent can call
+        got: strandsagents.com/docs/user-guide/concepts/multi-agent/agent-to-agent/index#create-an-agent-factory
+

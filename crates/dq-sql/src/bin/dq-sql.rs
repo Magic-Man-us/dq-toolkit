@@ -744,7 +744,7 @@ fn usage() {
     eprintln!(
         "  dq-sql embed                   Embed doc records into vectors (rebuild does this too)"
     );
-    eprintln!("  dq-sql search <q> [--site r] [--kind code|doc] [--mode lexical|hybrid|vector] [-k n] [--offset n] [--json]");
+    eprintln!("  dq-sql search <q> [--site r] [--kind code|doc] [--category c] [--mode lexical|hybrid|vector] [-k n] [--offset n] [--json]");
     eprintln!("                                 Default mode: $DQ_SEARCH_MODE, else hybrid (lexical when no vectors)");
     eprintln!("  dq-sql get <url> [--json]      Fetch a record's full body by url");
     eprintln!("  dq-sql fetch <url> [--json]    Live-fetch a doc page (only a url already indexed as a doc record)");

@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# End-to-end check of a fresh plugin install: stage the working tree as an installed plugin with
+# an empty home, data dir and index, run the SessionStart hooks the way Claude Code does, and
+# assert the first session ends with the bundled docs loaded and embedded.
+#
+# Usage: scripts/test-fresh-install.sh [binary-dir]   (default: target/release, else target/debug)
+# Needs network once per run for the embedding-model download.
+set -euo pipefail
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+SRC_BIN="${1:-}"
+if [ -z "$SRC_BIN" ]; then
+  SRC_BIN="$REPO/target/release"
+  [ -x "$SRC_BIN/dq-sql" ] || SRC_BIN="$REPO/target/debug"
+fi
+for b in dq-scan dq-sql dq-mcp dq-ingest; do
+  [ -x "$SRC_BIN/$b" ] || { echo "missing $SRC_BIN/$b — build first (cargo build --workspace)"; exit 1; }
+done
+
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+fail() { echo "FAIL: $*"; [ -f "$T/home/.cache/dq/docs-load.log" ] && tail -20 "$T/home/.cache/dq/docs-load.log"; exit 1; }
+pass() { echo "ok: $*"; }
+
+# The plugin as a marketplace install sees it: the working tree minus ignored files (no target/ or bin/).
+mkdir -p "$T/plugin" "$T/data/bin" "$T/home" "$T/project"
+git -C "$REPO" ls-files -z --cached --others --exclude-standard | (cd "$REPO" && xargs -0 tar -cf -) | tar -xf - -C "$T/plugin"
+export HOME="$T/home" XDG_CACHE_HOME="$T/home/.cache" XDG_DATA_HOME="$T/home/.local/share"
+export CLAUDE_PLUGIN_ROOT="$T/plugin" CLAUDE_PLUGIN_DATA="$T/data" CLAUDE_PROJECT_DIR="$T/project"
+unset DQ_DOCS_ROOT DQ_SEARCH_MODE DQ_EMBED_MODEL
+S="$T/plugin/scripts"
+
+# Install prebuilt binaries with the fingerprint ensure-binaries.sh expects, so it takes its
+# fast path instead of a multi-minute release build.
+for b in dq-scan dq-sql dq-mcp dq-ingest; do cp "$SRC_BIN/$b" "$T/data/bin/$b"; done
+if command -v sha256sum >/dev/null 2>&1; then SHA256="sha256sum"; else SHA256="shasum -a 256"; fi
+{ cat "$T/plugin/Cargo.lock"; find "$T/plugin/crates" \( -name '*.rs' -o -name 'Cargo.toml' \) -exec cat {} + ; } \
+  | $SHA256 | cut -d' ' -f1 | tr -d '\n' > "$T/data/.build-fp"
+"$S/ensure-binaries.sh" || fail "ensure-binaries.sh"
+[ ! -d "$T/data/target" ] || fail "ensure-binaries.sh rebuilt instead of taking its fast path"
+pass "binaries current"
+
+git -C "$T/project" init -q
+DQ="$T/data/bin/dq-sql"
+
+# First session, before anything is indexed or loaded.
+msg="$(echo "{\"cwd\":\"$T/project\"}" | "$S/code-index.sh")"
+case "$msg" in *"no code indexed yet"*) pass "empty code index reported honestly" ;; *) fail "code-index.sh said: $msg" ;; esac
+msg="$("$S/doc-catalog.sh")"
+case "$msg" in *"loading in the background"*) pass "doc catalog reports docs loading" ;; *) fail "doc-catalog.sh said: $msg" ;; esac
+
+# The docs load (run inline here; the hook detaches it).
+out="$(DQ_DOCS_FOREGROUND=1 "$S/doc-load-bg.sh")" || fail "doc-load-bg.sh: $out"
+case "$out" in *"docs current"*) ;; *) fail "docs load incomplete: $out" ;; esac
+"$DQ" sources --kind doc --json | grep -q '"repo"' || fail "no doc sets after load"
+mode="$("$DQ" search "persist agent state to disk" --site strands -k 1 --json \
+  | sed -n 's/.*"mode":"\([a-z]*\)".*/\1/p')"
+[ "$mode" = "hybrid" ] || fail "search ran in mode '$mode', expected hybrid"
+pass "docs loaded and embedded (hybrid search)"
+msg="$("$S/doc-catalog.sh")"
+case "$msg" in *"- strands ("*) pass "doc catalog lists the sets" ;; *) fail "doc-catalog.sh said: $msg" ;; esac
+
+# Next session, nothing changed: no reload.
+out="$(DQ_DOCS_FOREGROUND=1 "$S/doc-load-bg.sh")" || fail "second doc-load-bg.sh"
+[ -z "$out" ] || fail "unchanged docs were reloaded: $out"
+pass "unchanged docs are not reloaded"
+
+# A plugin update that changes the doc sets reloads them.
+printf '\n# changed by test-fresh-install\n' >> "$T/plugin/config/doc_sets.toml"
+out="$(DQ_DOCS_FOREGROUND=1 "$S/doc-load-bg.sh")" || fail "doc-load-bg.sh after change"
+case "$out" in *"docs current"*) pass "changed doc sets are reloaded" ;; *) fail "no reload after change: $out" ;; esac
+
+# The detached hook returns at once and leaves the load to finish in the background.
+start=$SECONDS
+"$S/doc-load-bg.sh" || fail "detached doc-load-bg.sh"
+[ $((SECONDS - start)) -le 2 ] || fail "the hook blocked session start"
+pass "hook returns immediately"
+wait
+echo "fresh install: all checks passed"

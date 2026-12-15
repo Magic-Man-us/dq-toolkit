@@ -27,6 +27,13 @@ git -C "$CWD" rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
 summary=$(run_bounded 5 "$BIN_DIR/dq-sql" sources 2>/dev/null || true)
 [ -n "$summary" ] || exit 0
 
+# A fresh install has no repos yet: the current repo is indexed in the background this session.
+case "$summary" in
+  "0 repos"*)
+    echo "dq has no code indexed yet. The current repo is being indexed in the background; dq's code tools return results once it finishes."
+    exit 0 ;;
+esac
+
 cat <<EOF
 Your code is indexed in dq (code.db) — query it through the dq MCP tools, not by grepping across every repo. Whole symbol bodies, exact file#Lstart-Lend.
   $summary

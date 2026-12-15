@@ -43,7 +43,10 @@ fn resolve_dq_sql(
     if let Some(path) = explicit {
         return path;
     }
-    let dirs = [data, root].into_iter().flatten().map(|d| Path::new(&d).join("bin").join("dq-sql"));
+    let dirs = [data, root]
+        .into_iter()
+        .flatten()
+        .map(|d| Path::new(&d).join("bin").join("dq-sql"));
     sibling
         .into_iter()
         .chain(dirs)
@@ -158,7 +161,13 @@ mod tests {
 
     #[test]
     fn a_checkout_uses_root_bin_and_nothing_found_falls_back_to_path() {
-        let bin = resolve_dq_sql(None, None, None, Some("/root".into()), only(&["/root/bin/dq-sql"]));
+        let bin = resolve_dq_sql(
+            None,
+            None,
+            None,
+            Some("/root".into()),
+            only(&["/root/bin/dq-sql"]),
+        );
         assert_eq!(bin, "/root/bin/dq-sql");
         assert_eq!(resolve_dq_sql(None, None, None, None, only(&[])), "dq-sql");
     }

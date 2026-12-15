@@ -1,4 +1,4 @@
-.PHONY: all build release clean check test fmt lint rebuild bench bench-store plugin deploy refresh audit install-hooks
+.PHONY: all build release clean check test fmt lint rebuild bench bench-store plugin deploy refresh audit install-hooks test-install
 
 CARGO := cargo
 CACHE_DIR := $(HOME)/.claude/plugins/cache/local/dq-toolkit/0.1.0
@@ -34,6 +34,11 @@ check:
 
 test:
 	$(CARGO) test --workspace
+
+# A fresh plugin install ends its first session with docs loaded and embedded (needs a build).
+test-install:
+	$(CARGO) build --workspace
+	scripts/test-fresh-install.sh target/debug
 
 fmt:
 	$(CARGO) fmt --all

@@ -4,7 +4,7 @@ Local-first **documentation and code search** for Claude Code. Ask *"signature o
 
 ## Install
 
-One line (macOS/Linux; needs `claude`, `cargo`, `git`):
+One line (macOS/Linux; needs `claude`, `cargo`, `git` and a C/C++ compiler):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Magic-Man-us/dq-toolkit/main/install.sh | bash
@@ -19,11 +19,11 @@ claude plugin install dq-toolkit@dq-toolkit
 
 Then:
 
-1. Start Claude Code in any repo. The first session builds the binaries in the background (~1 min; log at `~/.cache/dq/build.log`).
+1. Start Claude Code in any repo. The first session builds the binaries in the background (about 3 minutes; log at `~/.cache/dq/build.log`). It then loads the bundled doc sets and embeds them for semantic search (about 15 seconds, including a one-time ~30 MB model download; log at `~/.cache/dq/docs-load.log`).
 2. Run `/reload-plugins` when the build finishes.
 3. Ask a doc or code question — the skills trigger automatically.
 
-Update with `claude plugin update dq-toolkit@dq-toolkit`; the next session rebuilds if the source changed.
+Update with `claude plugin update dq-toolkit@dq-toolkit`; the next session rebuilds if the source changed and reloads the docs if the doc sets or binaries changed.
 
 ## Use
 
@@ -35,7 +35,7 @@ The plugin adds three skills that route your question to the index:
 | `code-search` | *"where is `open` defined"*, *"who calls `fetch_url`"*, *"what changed in this repo last week"* |
 | `resolve-doc-source` | `/resolve-doc-source <library-or-url>` — add a new doc set to the index |
 
-Quick lookups run inline (~6 ms); heavy multi-step research forks a `research`/`code-research` subagent that returns a tight cited answer. A SessionStart hook keeps the active repo's working tree indexed and injects the code/doc catalog into context.
+Quick lookups run inline (~6 ms); heavy multi-step research forks a `research`/`code-research` subagent that returns a tight cited answer. SessionStart hooks keep the active repo's working tree indexed, load the bundled doc sets when they change, and inject the code/doc catalog into context.
 
 Refresh the code index any time with `dq-scan refresh && dq-sql index`.
 
@@ -224,8 +224,8 @@ dq-toolkit/
 ├── bin/
 │   └── dq-{scan,sql,mcp,ingest}  # Compiled binaries (gitignored; built on install)
 ├── hooks/
-│   └── hooks.json             # SessionStart (build, index, catalog) + usage tracking
-├── scripts/                   # Hook scripts (ensure-binaries, launch-mcp, code-index, doc-catalog, usage-*) + dev/CI helpers
+│   └── hooks.json             # SessionStart (build, index, docs load, catalog) + usage tracking
+├── scripts/                   # Hook scripts (ensure-binaries, launch-mcp, code-index, doc-load-bg, doc-catalog, usage-*) + dev/CI helpers
 ├── skills/
 │   ├── doc-search/            # Library/API doc lookup
 │   ├── code-search/           # Repo-wide code navigation

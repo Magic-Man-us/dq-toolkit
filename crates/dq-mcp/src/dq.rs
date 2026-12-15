@@ -3,6 +3,7 @@
 //! truth and this server is just the typed MCP surface over it.
 
 use serde_json::Value;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Refuse to parse stdout past this size rather than buffering a runaway result
@@ -12,19 +13,43 @@ const MAX_OUTPUT_BYTES: usize = 8_000_000;
 /// A failed engine call, carrying a message suitable for an MCP tool error.
 pub struct EngineError(pub String);
 
-/// Resolve the `dq-sql` binary: explicit override, plugin bin dir, then PATH.
+/// Resolve the `dq-sql` binary: `$DQ_DQ_SQL_BIN`, then the `dq-sql` built alongside this
+/// server, then the plugin's data and root `bin/` dirs, then PATH. The binaries are always
+/// built and installed together, so the sibling covers every layout: a marketplace install
+/// builds into `$CLAUDE_PLUGIN_DATA/bin`, while `make deploy` and a checkout use `bin/`.
 fn dq_sql_bin() -> String {
-    if let Ok(path) = std::env::var("DQ_DQ_SQL_BIN") {
-        if !path.is_empty() {
-            return path;
-        }
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    let sibling = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join("dq-sql")));
+    resolve_dq_sql(
+        env("DQ_DQ_SQL_BIN"),
+        sibling,
+        env("CLAUDE_PLUGIN_DATA"),
+        env("CLAUDE_PLUGIN_ROOT"),
+        |p| p.is_file(),
+    )
+}
+
+/// The first existing candidate, in [`dq_sql_bin`]'s order. An explicit override is used
+/// as given; the rest must exist, so a missing dir falls through instead of failing.
+fn resolve_dq_sql(
+    explicit: Option<String>,
+    sibling: Option<PathBuf>,
+    data: Option<String>,
+    root: Option<String>,
+    exists: impl Fn(&Path) -> bool,
+) -> String {
+    if let Some(path) = explicit {
+        return path;
     }
-    if let Ok(root) = std::env::var("CLAUDE_PLUGIN_ROOT") {
-        if !root.is_empty() {
-            return format!("{root}/bin/dq-sql");
-        }
-    }
-    "dq-sql".to_string()
+    let dirs = [data, root].into_iter().flatten().map(|d| Path::new(&d).join("bin").join("dq-sql"));
+    sibling
+        .into_iter()
+        .chain(dirs)
+        .find(|p| exists(p))
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "dq-sql".to_string())
 }
 
 /// dq-sql writes a `note:`-prefixed freshness nudge to stderr; forward it so the
@@ -83,4 +108,58 @@ pub fn run_with_note(op: &str, args: &[String]) -> Result<Value, EngineError> {
         map.insert("note".to_string(), note.map(Value::String).unwrap_or(Value::Null));
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn only<'a>(existing: &'a [&'a str]) -> impl Fn(&Path) -> bool + 'a {
+        move |p| existing.iter().any(|e| Path::new(e) == p)
+    }
+
+    #[test]
+    fn a_marketplace_install_finds_dq_sql_in_the_data_dir_not_the_root() {
+        // Root bin/ is gitignored, so a marketplace copy has none; the build is in DATA/bin.
+        let bin = resolve_dq_sql(
+            None,
+            Some(PathBuf::from("/data/bin/dq-sql")),
+            Some("/data".into()),
+            Some("/root".into()),
+            only(&["/data/bin/dq-sql"]),
+        );
+        assert_eq!(bin, "/data/bin/dq-sql");
+        // Even if this server ran from somewhere else, the data dir still wins over a missing root.
+        let bin = resolve_dq_sql(
+            None,
+            None,
+            Some("/data".into()),
+            Some("/root".into()),
+            only(&["/data/bin/dq-sql"]),
+        );
+        assert_eq!(bin, "/data/bin/dq-sql");
+    }
+
+    #[test]
+    fn the_sibling_binary_comes_first_and_an_override_beats_everything() {
+        let all = only(&["/here/dq-sql", "/data/bin/dq-sql", "/root/bin/dq-sql"]);
+        let pick = |explicit: Option<String>| {
+            resolve_dq_sql(
+                explicit,
+                Some(PathBuf::from("/here/dq-sql")),
+                Some("/data".into()),
+                Some("/root".into()),
+                &all,
+            )
+        };
+        assert_eq!(pick(None), "/here/dq-sql");
+        assert_eq!(pick(Some("/custom/dq-sql".into())), "/custom/dq-sql");
+    }
+
+    #[test]
+    fn a_checkout_uses_root_bin_and_nothing_found_falls_back_to_path() {
+        let bin = resolve_dq_sql(None, None, None, Some("/root".into()), only(&["/root/bin/dq-sql"]));
+        assert_eq!(bin, "/root/bin/dq-sql");
+        assert_eq!(resolve_dq_sql(None, None, None, None, only(&[])), "dq-sql");
+    }
 }

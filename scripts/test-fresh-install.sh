@@ -18,7 +18,8 @@ for b in dq-scan dq-sql dq-mcp dq-ingest; do
 done
 
 T="$(mktemp -d)"
-trap 'rm -rf "$T"' EXIT
+# Cleanup must not decide the result: under `set -e` a failing EXIT trap turns a pass into exit 1.
+trap 'rm -rf "$T" 2>/dev/null || true' EXIT
 fail() { echo "FAIL: $*"; [ -f "$T/home/.cache/dq/docs-load.log" ] && tail -20 "$T/home/.cache/dq/docs-load.log"; exit 1; }
 pass() { echo "ok: $*"; }
 
@@ -75,5 +76,10 @@ start=$SECONDS
 "$S/doc-load-bg.sh" || fail "detached doc-load-bg.sh"
 [ $((SECONDS - start)) -le 2 ] || fail "the hook blocked session start"
 pass "hook returns immediately"
-wait
+# The detached load isn't our child, so `wait` can't see it: poll until it exits, then clean up.
+for _ in $(seq 120); do
+  pgrep -f "$S/doc-load-bg.sh" >/dev/null 2>&1 || break
+  sleep 1
+done
+! pgrep -f "$S/doc-load-bg.sh" >/dev/null 2>&1 || fail "the detached docs load did not finish within 120 s"
 echo "fresh install: all checks passed"

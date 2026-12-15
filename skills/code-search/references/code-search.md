@@ -16,7 +16,7 @@ MCP shells to - not something the agent calls directly.
 | Find references / callers | `mcp__plugin_dq-toolkit_dq__find_references(name, site?, context?)` |
 | Definition(s) + references in one call | `mcp__plugin_dq-toolkit_dq__explore_symbol(name, site?, max_refs?, context?)` |
 | Regex over raw source | `mcp__plugin_dq-toolkit_dq__grep_source(pattern, lang?, site?)` |
-| Structural (tree-sitter) | `mcp__plugin_dq-toolkit_dq__ast_query(query, lang, site?)` - `lang` required |
+| Structural (tree-sitter) | `mcp__plugin_dq-toolkit_dq__ast_query(query, lang, site?)` - `lang` required: `python`, `rust`, `typescript`, `javascript` or `go` |
 | List indexed repos | `mcp__plugin_dq-toolkit_dq__list_repos()` |
 | List sources by kind | `mcp__plugin_dq-toolkit_dq__list_sources(kind?)` |
 | Inspect DB schema | `mcp__plugin_dq-toolkit_dq__inspect_schema()` |

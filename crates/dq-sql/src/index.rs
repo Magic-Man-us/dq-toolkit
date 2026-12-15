@@ -12,6 +12,7 @@ pub fn lang_of_path(path: &str) -> String {
         "rs" => "rust".into(),
         "py" | "pyi" => "python".into(),
         "ts" | "tsx" => "typescript".into(),
+        "js" | "jsx" | "mjs" | "cjs" => "javascript".into(),
         "go" => "go".into(),
         "" => "other".into(),
         _ => ext,
@@ -439,6 +440,8 @@ mod tests {
         assert_eq!(lang_of_path("a/b.rs"), "rust");
         assert_eq!(lang_of_path("x.pyi"), "python");
         assert_eq!(lang_of_path("c.tsx"), "typescript");
+        assert_eq!(lang_of_path("d.mjs"), "javascript");
+        assert_eq!(lang_of_path("e.jsx"), "javascript");
         assert_eq!(lang_of_path("m/main.go"), "go");
         assert_eq!(lang_of_path("README.md"), "md");
         assert_eq!(lang_of_path("Makefile"), "other");

@@ -132,10 +132,11 @@ pub fn ast(
         "python" => tree_sitter_python::LANGUAGE.into(),
         "rust" => tree_sitter_rust::LANGUAGE.into(),
         "typescript" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+        "javascript" => tree_sitter_javascript::LANGUAGE.into(),
         "go" => tree_sitter_go::LANGUAGE.into(),
         other => {
             return Err(format!(
-                "unsupported --lang '{other}' (python|rust|typescript|go)"
+                "unsupported --lang '{other}' (python|rust|typescript|javascript|go)"
             ))
         }
     };

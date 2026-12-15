@@ -272,6 +272,7 @@ fn language_for(rel_path: &str) -> &'static str {
         Some("rs") => "rust",
         Some("py" | "pyi") => "python",
         Some("ts" | "tsx") => "typescript",
+        Some("js" | "jsx" | "mjs" | "cjs") => "javascript",
         Some("go") => "go",
         _ => "",
     }

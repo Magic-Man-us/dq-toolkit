@@ -92,7 +92,7 @@ flowchart LR
     style MCP fill:#2ecc71,color:#fff
 ```
 
-**Code:** `dq-scan refresh` clones/pulls your GitHub repos into `~/.cache/dq/repos`. `dq-sql index` walks that cache with tree-sitter, extracts symbols, and writes them into `code.db` as `kind='code'` rows. The SessionStart hook also indexes the active repo's working tree at its live state.
+**Code:** `dq-scan refresh` clones/pulls your GitHub repos into `~/.cache/dq/repos`. `dq-sql index` walks that cache with tree-sitter, extracts symbols from Python, Rust, TypeScript, JavaScript (including JSX and CommonJS-style `exports.x = function …` assignments) and Go, and writes them into `code.db` as `kind='code'` rows. The SessionStart hook also indexes the active repo's working tree at its live state.
 
 **Docs:** `dq-ingest` fetches and normalizes documentation into `data/*.jsonl`. [config/doc_sets.toml](config/doc_sets.toml) groups those files into named sets. `dq-sql rebuild` loads them into `code.db` as `kind='doc'` rows.
 

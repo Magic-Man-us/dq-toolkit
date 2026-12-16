@@ -18,12 +18,15 @@ const SKIP_DIRS: &[&str] = &[
     ".next",
     ".nuxt",
 ];
-const INDEX_EXTENSIONS: &[&str] = &["py", "pyi", "rs", "ts", "tsx", "go"];
+const INDEX_EXTENSIONS: &[&str] = &[
+    "py", "pyi", "rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go",
+];
 
 enum Lang {
     Python,
     Rust,
     TypeScript,
+    JavaScript,
     Go,
 }
 
@@ -32,6 +35,7 @@ fn detect_lang(ext: &str) -> Option<Lang> {
         "py" | "pyi" => Some(Lang::Python),
         "rs" => Some(Lang::Rust),
         "ts" | "tsx" => Some(Lang::TypeScript),
+        "js" | "jsx" | "mjs" | "cjs" => Some(Lang::JavaScript),
         "go" => Some(Lang::Go),
         _ => None,
     }
@@ -84,6 +88,7 @@ pub fn ext_matches_lang(ext: &str, lang: &str) -> bool {
         "rust" => ext == "rs",
         "python" => ext == "py" || ext == "pyi",
         "typescript" => ext == "ts" || ext == "tsx",
+        "javascript" => matches!(ext, "js" | "jsx" | "mjs" | "cjs"),
         "go" => ext == "go",
         _ => false,
     }
@@ -98,7 +103,8 @@ fn ref_kinds(lang: &Lang) -> &'static [&'static str] {
     match lang {
         Lang::Python => refs::PYTHON_REF_KINDS,
         Lang::Rust => refs::RUST_REF_KINDS,
-        Lang::TypeScript => refs::TS_REF_KINDS,
+        // JavaScript names the same identifier kinds as TypeScript, whose grammar extends it.
+        Lang::TypeScript | Lang::JavaScript => refs::TS_REF_KINDS,
         Lang::Go => refs::GO_REF_KINDS,
     }
 }
@@ -117,6 +123,9 @@ pub fn scan_repo(root: &Path) -> ScanResult {
     let mut ts = Parser::new();
     ts.set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
         .expect("ts grammar");
+    let mut js = Parser::new();
+    js.set_language(&tree_sitter_javascript::LANGUAGE.into())
+        .expect("javascript grammar");
     let mut go = Parser::new();
     go.set_language(&tree_sitter_go::LANGUAGE.into())
         .expect("go grammar");
@@ -137,6 +146,7 @@ pub fn scan_repo(root: &Path) -> ScanResult {
             Lang::Python => &mut py,
             Lang::Rust => &mut rs,
             Lang::TypeScript => &mut ts,
+            Lang::JavaScript => &mut js,
             Lang::Go => &mut go,
         };
         let tree = match parser.parse(&source, None) {
@@ -152,7 +162,11 @@ pub fn scan_repo(root: &Path) -> ScanResult {
         match lang {
             Lang::Python => extract::scan_module(tree.root_node(), &source, &mut module),
             Lang::Rust => extract_rust::scan_module(tree.root_node(), &source, &mut module),
-            Lang::TypeScript => extract_ts::scan_module(tree.root_node(), &source, &mut module),
+            // The TypeScript extractor reads JavaScript trees as they are: TS extends the JS
+            // grammar, so JS parses use the same node kinds minus the type-only ones.
+            Lang::TypeScript | Lang::JavaScript => {
+                extract_ts::scan_module(tree.root_node(), &source, &mut module)
+            }
             Lang::Go => extract_go::scan_module(tree.root_node(), &source, &mut module),
         }
         all_refs.extend(refs::collect_refs(

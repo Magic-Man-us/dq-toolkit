@@ -61,6 +61,22 @@ pass "docs loaded and embedded (hybrid search)"
 msg="$("$S/doc-catalog.sh")"
 case "$msg" in *"- strands ("*) pass "doc catalog lists the sets" ;; *) fail "doc-catalog.sh said: $msg" ;; esac
 
+# The MCP server as Claude Code starts it: through launch-mcp.sh, with only the plugin env and a
+# minimal PATH (no dq-sql on it). The marketplace layout has no bin/ under the plugin root.
+[ ! -e "$T/plugin/bin/dq-sql" ] || fail "staged plugin root unexpectedly has bin/dq-sql"
+reply="$(printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_index","arguments":{"query":"model_validate","kind":"doc","limit":1}}}' \
+  | env -i PATH=/usr/bin:/bin HOME="$HOME" XDG_CACHE_HOME="$XDG_CACHE_HOME" XDG_DATA_HOME="$XDG_DATA_HOME" \
+      CLAUDE_PLUGIN_ROOT="$CLAUDE_PLUGIN_ROOT" CLAUDE_PLUGIN_DATA="$CLAUDE_PLUGIN_DATA" \
+      "$S/launch-mcp.sh" 2>&1 | grep '"id":2')" || fail "no reply from the MCP server"
+case "$reply" in
+  *'"isError":true'*) fail "MCP search_index failed: $reply" ;;
+  *'mode'*'hybrid'*) pass "MCP server answers search_index (hybrid)" ;;
+  *) fail "unexpected MCP reply: $reply" ;;
+esac
+
 # Next session, nothing changed: no reload.
 out="$(DQ_DOCS_FOREGROUND=1 "$S/doc-load-bg.sh")" || fail "second doc-load-bg.sh"
 [ -z "$out" ] || fail "unchanged docs were reloaded: $out"

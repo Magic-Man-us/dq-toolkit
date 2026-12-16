@@ -392,7 +392,7 @@ pub fn definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "pattern": { "type": "string", "minLength": 1, "description": "Regex pattern (raw source search)" },
-                    "lang": { "type": "string", "description": "Language filter (rust|python|typescript|go|…)" },
+                    "lang": { "type": "string", "description": "Language filter (rust|python|typescript|javascript|go|…)" },
                     "site": optional_site()
                 },
                 "required": ["pattern"]
@@ -400,12 +400,12 @@ pub fn definitions() -> Value {
         },
         {
             "name": "ast_query",
-            "description": "Tree-sitter structural search over raw source. lang is required (python|rust|typescript|go).",
+            "description": "Tree-sitter structural search over raw source. lang is required (python|rust|typescript|javascript|go).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string", "minLength": 1, "description": "Tree-sitter structural query" },
-                    "lang": { "type": "string", "description": "Language (python|rust|typescript|go)" },
+                    "lang": { "type": "string", "description": "Language (python|rust|typescript|javascript|go)" },
                     "site": optional_site()
                 },
                 "required": ["query", "lang"]

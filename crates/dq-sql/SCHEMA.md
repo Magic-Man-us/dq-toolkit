@@ -15,7 +15,7 @@ Both code and documentation live in one `symbols` table, discriminated by the `k
 - **refs**(`name`, `repo`, `path`, `line`, `col`): all name occurrences (unfiltered).
 - **edges**(`repo`, `src` symbol id, `dst_name`, `dst_id` nullable, `kind` `'inherits'`|`'implements'`|`'imports'`|`'contains'`): the symbol relationship graph.
 
-`lang` values: `rust`, `python`, `typescript`, `go`, or the lowercased file extension, or `other`.
+`lang` values: `rust`, `python`, `typescript`, `javascript`, `go`, or the lowercased file extension, or `other`.
 
 ## Views (for humans)
 

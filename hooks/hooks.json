@@ -6,29 +6,29 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/ensure-binaries.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/ensure-binaries.sh\"",
             "async": true,
             "timeout": 1800,
             "statusMessage": "dq-toolkit: building binaries"
           },
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/code-index.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/code-index.sh\"",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/code-index-bg.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/code-index-bg.sh\"",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/doc-load-bg.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/doc-load-bg.sh\"",
             "timeout": 30
           },
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/doc-catalog.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/doc-catalog.sh\"",
             "timeout": 30
           }
         ]
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/usage-tool.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/usage-tool.sh\"",
             "timeout": 5
           }
         ]
@@ -52,7 +52,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/usage-subagent-stop.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/usage-subagent-stop.sh\"",
             "timeout": 5
           }
         ]

@@ -48,5 +48,5 @@ jobs:
         run: scripts/check_agent_tools.sh
       - name: setup uv
         uses: astral-sh/setup-uv@v7
-      - name: skill doc links resolve (file + anchor)
+      - name: Documentation links and anchors resolve
         run: uv run scripts/check_doc_links.py

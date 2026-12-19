@@ -2,7 +2,7 @@ use dq_scan::shard::Shard;
 use rusqlite::{params, Connection};
 use std::path::Path;
 
-pub fn lang_of_path(path: &str) -> String {
+pub(crate) fn lang_of_path(path: &str) -> String {
     let ext = std::path::Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
@@ -19,7 +19,7 @@ pub fn lang_of_path(path: &str) -> String {
     }
 }
 
-pub fn git_head(dir: &Path) -> Option<String> {
+pub(crate) fn git_head(dir: &Path) -> Option<String> {
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -37,7 +37,7 @@ pub fn git_head(dir: &Path) -> Option<String> {
     }
 }
 
-pub fn index_shard(
+pub(crate) fn index_shard(
     conn: &mut Connection,
     repo: &str,
     head_sha: &str,

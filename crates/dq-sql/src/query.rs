@@ -357,7 +357,7 @@ fn fts_query_or(q: &str) -> String {
 }
 
 #[derive(Clone, Copy)]
-pub enum Output {
+pub(crate) enum Output {
     Preview,
     Full { max_chars: usize },
     Scan,
@@ -370,7 +370,8 @@ pub(crate) struct Window {
     pub output: Output,
 }
 
-pub fn search(
+#[cfg(test)]
+fn search(
     conn: &Connection,
     query: &str,
     site: Option<&str>,
@@ -499,7 +500,7 @@ const POOL: usize = 50;
 
 /// Whether a search with these filters has a vector side at all: vectors cover doc
 /// records only, so a code-scoped search never does.
-pub fn wants_vectors(mode: SearchMode, kind: Option<&str>) -> bool {
+pub(crate) fn wants_vectors(mode: SearchMode, kind: Option<&str>) -> bool {
     mode != SearchMode::Lexical && kind != Some("code")
 }
 
@@ -508,7 +509,8 @@ pub fn wants_vectors(mode: SearchMode, kind: Option<&str>) -> bool {
 /// it wants. Hybrid `total` is the larger of the lexical match count and the fused
 /// candidate count; vector `total` is the candidate count.
 #[allow(clippy::too_many_arguments)]
-pub fn search_with(
+#[cfg(test)]
+fn search_with(
     conn: &Connection,
     query: &str,
     query_vec: Option<&[f32]>,

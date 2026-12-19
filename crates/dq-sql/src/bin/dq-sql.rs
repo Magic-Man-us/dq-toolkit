@@ -1,7 +1,8 @@
 #[path = "dq-sql/feedback.rs"]
 mod feedback;
+use dq_engine::paths::{db_path, repo_cache_dir};
 use dq_sql::session;
-use dq_sql::{cache_root, db, db_path, index, query, vectors};
+use dq_sql::{db, index, query, vectors};
 use feedback::checked;
 use std::path::PathBuf;
 
@@ -83,7 +84,7 @@ fn cmd_index(args: &[String]) {
     }
     let root = flag(args, "--root")
         .map(PathBuf::from)
-        .unwrap_or_else(cache_root);
+        .unwrap_or_else(repo_cache_dir);
     match index::index_all(&mut conn, &root) {
         Ok(s) => eprintln!(
             "dq-sql index: {} indexed, {} unchanged, {} removed",
@@ -98,7 +99,10 @@ fn cmd_index(args: &[String]) {
 
 fn cmd_rebuild(args: &[String]) {
     let mut conn = open_db();
-    let stats = query_or_exit(index::index_all(&mut conn, &cache_root()), "rebuild(code)");
+    let stats = query_or_exit(
+        index::index_all(&mut conn, &repo_cache_dir()),
+        "rebuild(code)",
+    );
     let root = dq_sql::docs::docs_root(flag(args, "--docs-root"));
     match dq_sql::docs::load_docsets(&mut conn, &root) {
         Ok(n) => {

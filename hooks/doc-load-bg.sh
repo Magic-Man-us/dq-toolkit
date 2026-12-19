@@ -29,7 +29,6 @@ docs_fingerprint() {
 load() {
   "$SCRIPTS/ensure-binaries.sh" || { echo "dq-toolkit: binaries unavailable — docs not loaded"; return 1; }
   local bin="$DATA/bin/dq-sql"
-  [ -x "$bin" ] || bin="$ROOT/bin/dq-sql"
   [ -x "$bin" ] || { echo "dq-toolkit: dq-sql not found — docs not loaded"; return 1; }
 
   # One loader at a time across concurrent sessions; the re-check below skips a finished load.

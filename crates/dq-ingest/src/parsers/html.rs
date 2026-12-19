@@ -9,7 +9,7 @@ impl Parser for HtmlParser {
     }
 
     fn parse(&self, content: &str, page_name: &str, site: &str, base_url: &str) -> Vec<DocRecord> {
-        let converted = crate::html::html_to_text(content);
+        let converted = dq_engine::html::html_to_text(content);
         crate::splitter::split_markdown(&converted, page_name, site, base_url)
     }
 }

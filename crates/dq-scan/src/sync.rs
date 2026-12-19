@@ -1,4 +1,3 @@
-use crate::datadir;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -6,7 +5,7 @@ use std::process::Command;
 use std::sync::Mutex;
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct GhRepo {
+struct GhRepo {
     #[serde(rename = "nameWithOwner")]
     pub name_with_owner: String,
     pub name: String,
@@ -17,14 +16,14 @@ pub struct GhRepo {
 }
 
 #[derive(Default)]
-pub struct SyncPlan {
+struct SyncPlan {
     pub to_clone: Vec<GhRepo>,
     pub to_pull: Vec<GhRepo>,
     pub unchanged: Vec<String>,
     pub to_remove: Vec<String>,
 }
 
-pub fn diff(remote: &[GhRepo], state: &BTreeMap<String, String>) -> SyncPlan {
+fn diff(remote: &[GhRepo], state: &BTreeMap<String, String>) -> SyncPlan {
     let mut plan = SyncPlan::default();
     let mut present: HashSet<&str> = HashSet::new();
     for r in remote {
@@ -51,20 +50,20 @@ fn state_path(cache: &Path) -> std::path::PathBuf {
     cache.join(".sync-state.json")
 }
 
-pub fn load_state(cache: &Path) -> BTreeMap<String, String> {
+fn load_state(cache: &Path) -> BTreeMap<String, String> {
     match std::fs::read(state_path(cache)) {
         Ok(b) => serde_json::from_slice(&b).unwrap_or_default(),
         Err(_) => BTreeMap::new(),
     }
 }
 
-pub fn save_state(cache: &Path, state: &BTreeMap<String, String>) -> std::io::Result<()> {
+fn save_state(cache: &Path, state: &BTreeMap<String, String>) -> std::io::Result<()> {
     std::fs::create_dir_all(cache)?;
     let bytes = serde_json::to_vec_pretty(state).expect("serialize state");
     std::fs::write(state_path(cache), bytes)
 }
 
-pub fn gh_list() -> Result<Vec<GhRepo>, String> {
+fn gh_list() -> Result<Vec<GhRepo>, String> {
     let out = Command::new("gh")
         .args([
             "repo",
@@ -131,7 +130,7 @@ fn clone_or_pull(r: &GhRepo, cache: &Path) -> bool {
 }
 
 pub fn refresh(full: bool) -> Result<(), String> {
-    let cache = datadir::repo_cache_dir();
+    let cache = dq_engine::paths::repo_cache_dir();
     std::fs::create_dir_all(&cache)
         .map_err(|e| format!("cannot create {}: {e}", cache.display()))?;
 

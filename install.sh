@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # dq-toolkit installer (macOS/Linux). Adds the marketplace, installs the plugin, validates,
 # and prints how to finish. Idempotent — safe to re-run.
-set -uo pipefail
+set -euo pipefail
 
 MARKETPLACE="Magic-Man-us/dq-toolkit"
 PLUGIN="dq-toolkit@dq-toolkit"
@@ -12,27 +12,29 @@ need cargo  "install Rust (https://rustup.rs) — the plugin builds its binaries
 need git    "install git"
 need c++    "install a C/C++ compiler (Xcode Command Line Tools on macOS, build-essential or equivalent on Linux): the build compiles SQLite and the tokenizer"
 
-printf 'Adding marketplace %s ...\n' "$MARKETPLACE"
-claude plugin marketplace add "$MARKETPLACE" || true
-
-printf 'Installing %s ...\n' "$PLUGIN"
-claude plugin install "$PLUGIN" || true
-
-printf 'Validating ...\n'
-if ! claude plugin list | grep -q "dq-toolkit@dq-toolkit"; then
-  printf 'error: dq-toolkit is not listed after install — see the output above\n' >&2
-  exit 1
+marketplaces=$(claude plugin marketplace list --json)
+if ! grep -Eq '"name"[[:space:]]*:[[:space:]]*"dq-toolkit"' <<<"$marketplaces"; then
+  claude plugin marketplace add "$MARKETPLACE"
 fi
-printf '  ok: dq-toolkit@dq-toolkit installed\n\n'
+
+installed() {
+  grep -Eq '"id"[[:space:]]*:[[:space:]]*"dq-toolkit@dq-toolkit"' <<<"$1"
+}
+
+plugins=$(claude plugin list --json)
+if ! installed "$plugins"; then
+  claude plugin install "$PLUGIN"
+  plugins=$(claude plugin list --json)
+  if ! installed "$plugins"; then
+    echo "Claude Code did not list $PLUGIN after installation." >&2
+    exit 1
+  fi
+fi
 
 cat <<'DONE'
-Installed. To finish:
-  1. Start Claude Code in any repo. The first session builds the binaries for your platform
-     in the background (needs cargo; about 3 minutes — log at ~/.cache/dq/build.log), then
-     loads the bundled doc sets and their search vectors (~15 s, one ~30 MB model download;
-     log at ~/.cache/dq/docs-load.log).
-  2. Run  /reload-plugins  once the build finishes.
-  3. Ask a doc or code question — e.g. "signature of model_validate in pydantic", or
-     "where is open defined" — and Claude answers from the offline index, cited.
-     Add a doc set with  /resolve-doc-source <library-or-url>.
+DQ Toolkit is installed.
+1. Start Claude Code in a trusted repository.
+2. Run /reload-plugins after the initial build and documentation load finish.
+3. Ask Claude to list DQ documentation sources and look up model_validate.
 DONE
+printf 'Build and indexing logs are in %s/dq/\n' "${XDG_CACHE_HOME:-$HOME/.cache}"

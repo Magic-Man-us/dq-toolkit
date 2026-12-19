@@ -1,17 +1,51 @@
 # dq-toolkit
 
-Search documentation and local code from the terminal or an MCP client. DQ bundles Rust commands and a documentation snapshot for Linux and macOS.
+Search indexed code and documentation with a local CLI and stdio MCP server. The wheel includes native Rust executables and a documentation snapshot.
 
-## Quick start
+## Install the published preview
 
-```sh
-uv tool install dq-toolkit==0.2.0rc1
-dq-sql rebuild
-dq-sql search model_validate --site pydantic --kind doc -k 3 --json
+Use Python 3.10 or newer with [uv](https://docs.astral.sh/uv/). Version `0.2.0rc2` provides Linux wheels for x86-64 and ARM64. The earlier `0.2.0rc1` macOS wheels include only the commands.
+
+```bash
+uv tool install dq-toolkit==0.2.0rc2
 ```
 
-Run the first rebuild in an empty directory to use the bundled documentation. It replaces the documentation in the local index. Set `XDG_DATA_HOME` to a fresh directory first to try DQ alongside an existing installation. The default database is `~/.local/share/dq/code.db`. The first rebuild attempts to download the embedding model. Keyword search remains available offline.
+Run the first rebuild in an empty directory. **Rebuilding replaces the documentation in the current index.** To isolate a trial, set `export XDG_DATA_HOME="$(mktemp -d)"` before running DQ.
 
-Configure a stdio MCP client to launch `dq-mcp` without arguments. Start with `search_index`, then use `get_citations` to retrieve sources for selected records. Hierarchical search and reranking are experimental and disabled by default.
+```bash
+dq-sql rebuild
+dq-sql search model_validate --site pydantic -k 3 --json
+```
 
-For optional repository indexing, review `dq-scan --help` before syncing repositories with Git and GitHub CLI. Use `dq-ingest --help` for custom documentation sources in a writable checkout. See the [plugin and CLI guide](https://github.com/Magic-Man-us/dq-toolkit) for details.
+Look for `signature`, `snippet` and `url` in the results. The first rebuild attempts to download the embedding model. Keyword search remains available offline.
+
+## Installed commands
+
+| Command | Purpose |
+|---|---|
+| `dq-sql` | Build and search your index |
+| `dq-mcp` | Start a stdio MCP server for an agent |
+| `dq-scan` | Sync GitHub repositories with Git and GitHub CLI |
+| `dq-ingest` | Prepare custom documentation in a writable checkout |
+
+Configure a stdio client to launch `dq-mcp` with no arguments and the same data directory. Call `list_sources` with `{"kind":"doc"}` to check the connection. The default index is `~/.local/share/dq/code.db`.
+
+## Python projects
+
+Install the [SDK](https://github.com/Magic-Man-us/dq-toolkit/blob/dq-toolkit--v0.2.0-rc.2/guides/python.md) in your project environment. Use the same data directory as the rebuild above.
+
+```bash
+uv venv --python 3.12
+uv pip install 'dq-toolkit[sdk]==0.2.0rc2'
+source .venv/bin/activate
+```
+
+```python
+from dq_toolkit.sdk import SearchRequest, search
+
+page = search(SearchRequest(query="model_validate", site="pydantic", limit=3))
+for hit in page.results:
+    print(hit.url)
+```
+
+[Source repository](https://github.com/Magic-Man-us/dq-toolkit) · [Preview release](https://github.com/Magic-Man-us/dq-toolkit/releases/tag/dq-toolkit--v0.2.0-rc.2) · [Issues](https://github.com/Magic-Man-us/dq-toolkit/issues)

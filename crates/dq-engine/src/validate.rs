@@ -5,7 +5,7 @@
 /// A leading `-` lets git/pip/npm/cargo read the value as an option (e.g.
 /// `--upload-pack=…` → arbitrary command); refuse it wherever a recipe value
 /// becomes a subprocess positional argument.
-pub fn reject_option_like(field: &str, value: &str) -> Result<(), String> {
+pub(crate) fn reject_option_like(field: &str, value: &str) -> Result<(), String> {
     if value.is_empty() {
         Err(format!("{field} must not be empty"))
     } else if value.starts_with('-') {
@@ -29,7 +29,9 @@ pub fn git_location(loc: &str) -> Result<(), String> {
             Err(format!("location uses a disallowed URL scheme: {loc:?}"))
         }
     } else if has_remote_helper_prefix(loc) {
-        Err(format!("location uses a git remote-helper transport: {loc:?}"))
+        Err(format!(
+            "location uses a git remote-helper transport: {loc:?}"
+        ))
     } else {
         Ok(()) // scp-like `git@host:path` or a bare local path
     }
@@ -68,7 +70,7 @@ pub fn docs_path(path: &str) -> Result<(), String> {
 /// A recipe's `output` JSONL name: a bare filename written under `data_dir`. Reject
 /// any path separator, `.`/`..`, or option prefix so `data_dir.join(output)` (and its
 /// `.{output}.tmp` sibling) can never escape the data dir or overwrite an arbitrary file.
-pub fn output_name(name: &str) -> Result<(), String> {
+pub(crate) fn output_name(name: &str) -> Result<(), String> {
     reject_option_like("output", name)?;
     if name.contains('/') || name.contains('\\') || name == "." || name == ".." {
         return Err(format!("output must be a bare filename: {name:?}"));
@@ -88,7 +90,10 @@ pub fn pkg_name(lang: Option<&str>, name: &str) -> Result<(), String> {
         Some("rust") | Some("rs") => "_-",
         _ => "._-@/[],",
     };
-    if name.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c)) {
+    if name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+    {
         Ok(())
     } else {
         Err(format!(

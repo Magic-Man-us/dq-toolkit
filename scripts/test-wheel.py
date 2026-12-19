@@ -52,4 +52,20 @@ with tempfile.TemporaryDirectory() as scratch:
         )["results"]
         if not hits or not hits[0]["url"].startswith("https://"):
             raise RuntimeError("No citation from the installed wheel")
+    subprocess.run(
+        [
+            "uv",
+            "pip",
+            "install",
+            "--python",
+            binary / "python",
+            f"dq-toolkit[sdk] @ {wheel.as_uri()}",
+        ],
+        check=True,
+    )
+    subprocess.run(
+        [binary / "python", "-I", ROOT / "python/tests/test_sdk.py"],
+        env=env,
+        check=True,
+    )
     print(f"Verified DQ {version} with {len(sources)} documentation sets")

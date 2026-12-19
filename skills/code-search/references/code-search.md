@@ -4,8 +4,7 @@ MCP tool and SQLite details for repo-wide code search (see [SKILL.md](../SKILL.m
 
 ## MCP Tools (agent surface)
 
-The agent queries the dq index through these MCP tools. `dq-sql` is the backend engine the
-MCP shells to - not something the agent calls directly.
+Use these MCP tools for code lookups. See the [batch and citation examples](../../../guides/mcp.md) for multi-query research.
 
 | Intent | MCP tool |
 |--------|----------|

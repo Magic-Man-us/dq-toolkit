@@ -17,15 +17,18 @@ classifiers = [
   "Operating System :: MacOS :: MacOS X",
 ]
 
+[project.optional-dependencies]
+sdk = ["pydantic>=2.7,<3", "StrEnum>=0.4.15,<1; python_version < '3.11'"]
+
 [project.urls]
 Repository = "https://github.com/Magic-Man-us/dq-toolkit"
 Issues = "https://github.com/Magic-Man-us/dq-toolkit/issues"
 
 [project.scripts]
-dq-sql = "dq_toolkit:sql"
-dq-mcp = "dq_toolkit:mcp"
-dq-scan = "dq_toolkit:scan"
-dq-ingest = "dq_toolkit:ingest"
+dq-sql = "dq_toolkit._cli:sql"
+dq-mcp = "dq_toolkit._cli:mcp"
+dq-scan = "dq_toolkit._cli:scan"
+dq-ingest = "dq_toolkit._cli:ingest"
 
 [tool.hatch.version]
 path = ".claude-plugin/plugin.json"

@@ -1,12 +1,12 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "dq-toolkit",
-  "version": "0.2.0-rc.1",
+  "version": "0.2.0-rc.2",
   "description": "Search local code and documentation, compare results in batches and retrieve citations through MCP.",
   "author": {
     "name": "magicman"
   },
   "mcpServers": {
-    "dq": { "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch-mcp.sh" }
+    "dq": { "command": "${CLAUDE_PLUGIN_ROOT}/hooks/launch-mcp.sh" }
   }
 }

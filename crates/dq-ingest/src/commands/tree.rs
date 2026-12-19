@@ -158,7 +158,7 @@ fn fetch_group(urls: &[(String, Option<String>)], base_url: &str) -> Vec<Page> {
             Ok(content) => {
                 let ext = url.rsplit('.').next().unwrap_or("md").to_lowercase();
                 let cleaned = if ext == "html" || ext == "htm" {
-                    crate::html::html_to_text(&content)
+                    dq_engine::html::html_to_text(&content)
                 } else {
                     crate::mdx::clean_mdx(&content)
                 };

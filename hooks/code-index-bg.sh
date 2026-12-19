@@ -4,16 +4,14 @@
 #
 # Gated to repos with a GitHub origin — the heuristic for "a real project worth
 # indexing" rather than a scratch/throwaway directory. The
-# origin URL is only read, never sent: dq-sql is local-only (rusqlite + serde, no
-# http/tls in its dependency tree). It reads the repo's files and writes code.db.
+# origin URL only determines eligibility. Indexing reads local files.
 #
 # Output is appended to the log below, never discarded — a failed background index
 # must stay diagnosable.
 set -euo pipefail
 
-# dq binaries: the persistent data dir (marketplace build), else plugin root / checkout.
-BIN_DIR="${CLAUDE_PLUGIN_DATA:-}/bin"
-[ -x "$BIN_DIR/dq-sql" ] || BIN_DIR="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}/bin"
+ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
+BIN_DIR="${CLAUDE_PLUGIN_DATA:-$ROOT}/bin"
 BIN="$BIN_DIR/dq-sql"
 PROJ="${CLAUDE_PROJECT_DIR:-$PWD}"
 LOG_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/dq"

@@ -39,22 +39,30 @@ pass() { echo "ok: $*"; }
 
 # The plugin as a marketplace install sees it: the working tree minus ignored files (no target/ or bin/).
 mkdir -p "$T/plugin" "$T/data/bin" "$T/home" "$T/project"
-git -C "$REPO" ls-files -z --cached --others --exclude-standard | (cd "$REPO" && xargs -0 tar -cf -) | tar -xf - -C "$T/plugin"
+(cd "$REPO" && git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' file; do
+  if [ -f "$file" ]; then printf '%s\0' "$file"; fi
+done | tar --null -T - -cf -) | tar -xf - -C "$T/plugin"
 export HOME="$T/home" XDG_CACHE_HOME="$T/home/.cache" XDG_DATA_HOME="$T/home/.local/share"
 export CLAUDE_PLUGIN_ROOT="$T/plugin" CLAUDE_PLUGIN_DATA="$T/data" CLAUDE_PROJECT_DIR="$T/project"
 # The minimal MCP environment below also uses the disposable HOME for its model cache.
 unset DQ_DOCS_ROOT DQ_SEARCH_MODE DQ_EMBED_MODEL HF_HOME DQ_FEEDBACK
-S="$T/plugin/scripts"
+S="$T/plugin/hooks"
 
 # Install prebuilt binaries with the fingerprint ensure-binaries.sh expects, so it takes its
 # fast path instead of a multi-minute release build.
 for b in dq-scan dq-sql dq-mcp dq-ingest; do cp "$SRC_BIN/$b" "$T/data/bin/$b"; done
-if command -v sha256sum >/dev/null 2>&1; then SHA256="sha256sum"; else SHA256="shasum -a 256"; fi
-{ cat "$T/plugin/Cargo.lock"; find "$T/plugin/crates" \( -name '*.rs' -o -name 'Cargo.toml' \) -exec cat {} + ; } \
-  | $SHA256 | cut -d' ' -f1 | tr -d '\n' > "$T/data/.build-fp"
+"$S/ensure-binaries.sh" --fingerprint > "$T/data/.build-fp"
 "$S/ensure-binaries.sh" || fail "ensure-binaries.sh"
 [ ! -d "$T/data/target" ] || fail "ensure-binaries.sh rebuilt instead of taking its fast path"
 pass "binaries current"
+mv "$T/data/bin/dq-scan" "$T/data/dq-scan"
+if PATH=/usr/bin:/bin "$S/ensure-binaries.sh" --check; then fail "partial binary set accepted"; fi
+mv "$T/data/dq-scan" "$T/data/bin/dq-scan"
+printf '\n' >> "$T/plugin/Cargo.toml"
+if "$S/ensure-binaries.sh" --check; then fail "workspace manifest change missed"; fi
+cp "$REPO/Cargo.toml" "$T/plugin/Cargo.toml"
+"$S/ensure-binaries.sh" --check || fail "restored workspace was not recognized"
+pass "missing command and workspace changes invalidate the build"
 
 git -C "$T/project" init -q
 DQ="$T/data/bin/dq-sql"

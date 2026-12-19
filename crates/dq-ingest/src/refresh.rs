@@ -117,8 +117,8 @@ pub fn url_signal(location: &str) -> Result<(String, Option<String>, Option<Stri
         let body = std::fs::read(location).map_err(|e| format!("read {location}: {e}"))?;
         return Ok((fnv1a(&body), None, None));
     }
-    crate::source::validate_outbound_url(location)?;
-    let resp = crate::source::http_client()
+    dq_engine::fetch::validate_outbound_url(location)?;
+    let resp = dq_engine::fetch::http_client()
         .get(location)
         .send()
         .map_err(|e| format!("GET {location}: {e}"))?;
@@ -132,7 +132,7 @@ pub fn url_signal(location: &str) -> Result<(String, Option<String>, Option<Stri
         .get("last-modified")
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
-    let body = crate::source::read_capped(resp).map_err(|e| format!("body {location}: {e}"))?;
+    let body = dq_engine::fetch::read_capped(resp).map_err(|e| format!("body {location}: {e}"))?;
     let rev = etag
         .clone()
         .or_else(|| last_mod.clone())
@@ -149,13 +149,13 @@ pub fn pkg_version(location: &str, lang: Option<&str>) -> Result<String, String>
         "rust" | "rs" => format!("https://crates.io/api/v1/crates/{location}"),
         other => return Err(format!("unknown pkg lang '{other}'")),
     };
-    crate::source::validate_outbound_url(&url)?;
-    let resp = crate::source::http_client()
+    dq_engine::fetch::validate_outbound_url(&url)?;
+    let resp = dq_engine::fetch::http_client()
         .get(&url)
         .header("User-Agent", "dq-toolkit-refresh")
         .send()
         .map_err(|e| format!("GET {url}: {e}"))?;
-    let body = crate::source::read_capped(resp).map_err(|e| format!("body {url}: {e}"))?;
+    let body = dq_engine::fetch::read_capped(resp).map_err(|e| format!("body {url}: {e}"))?;
     let v: serde_json::Value =
         serde_json::from_str(&body).map_err(|e| format!("json {url}: {e}"))?;
     let ver = match lang {

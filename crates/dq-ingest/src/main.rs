@@ -1,7 +1,6 @@
 mod audit;
 mod commands;
 pub(crate) mod common;
-pub(crate) mod html;
 pub(crate) mod mdx;
 mod parsers;
 mod refresh;
@@ -114,10 +113,11 @@ fn run_resolve(args: &[String]) {
         .unwrap_or_else(|| std::env::current_dir().unwrap());
     let cfg =
         std::fs::read_to_string(docs_root.join("config").join("doc_sets.toml")).unwrap_or_default();
-    let manifest = dq_engine::doc_sets::parse(&cfg).unwrap_or(dq_engine::doc_sets::DocSetManifest {
-        default_exclude: vec![],
-        sets: vec![],
-    });
+    let manifest =
+        dq_engine::doc_sets::parse(&cfg).unwrap_or(dq_engine::doc_sets::DocSetManifest {
+            default_exclude: vec![],
+            sets: vec![],
+        });
     let proposal = resolve::resolve(&root, &manifest, &resolve::github::LiveProbe);
     if args.iter().any(|a| a == "--json") {
         println!("{}", serde_json::to_string_pretty(&proposal).unwrap());

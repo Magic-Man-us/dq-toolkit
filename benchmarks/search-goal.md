@@ -155,4 +155,4 @@ Use `--bin-dir` with matching binaries from another revision for comparisons. Ea
 
 CI runs both strategies on a fresh install with `DQ_VERIFY_QUALITY=1`. The quality check enforces the counts above and fails on lexical fallback. Run each strategy again with `--check-goals` in place of `--check-quality` on a stable machine. This enforces the higher accuracy and median speed targets, including the repeat threshold for suites fitting the cache. A passing regression check alone does not authorize release.
 
-The [Decisions benchmark](../README.md#optional-decisions-benchmark) supports `--rerank` for local candidate selection. The live comparison used the default candidates and completed 18 requests. See [the measured results](hierarchy-results.md) before running another paid comparison.
+The [Decisions benchmark](README.md#optional-decisions-benchmark) supports `--rerank` for local candidate selection. The live comparison used the default candidates and completed 18 requests. See [the measured results](hierarchy-results.md) before running another paid comparison.

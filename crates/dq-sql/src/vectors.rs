@@ -18,8 +18,6 @@ pub const DEFAULT_MODEL: &str = "minishlab/potion-base-8M";
 pub const DIM: usize = 256;
 /// Characters of a record's body that go into its embedding, after the signature.
 const BODY_CHARS: usize = 1500;
-/// Sentences encoded per model call during a sync.
-const BATCH: usize = 256;
 
 type Init = unsafe extern "C" fn(
     *mut rusqlite::ffi::sqlite3,
@@ -59,41 +57,7 @@ pub fn model_id() -> String {
         .unwrap_or_else(|| DEFAULT_MODEL.to_string())
 }
 
-/// A loaded embedding model.
-pub struct Embedder {
-    model: model2vec_rs::model::StaticModel,
-    id: String,
-}
-
-impl Embedder {
-    /// Load [`model_id`]. The first load of a hub model downloads it into the Hugging
-    /// Face cache; later loads read it from disk. Fails when the model can't be fetched
-    /// or its width isn't [`DIM`].
-    pub fn load() -> Result<Embedder, String> {
-        let id = model_id();
-        let model = model2vec_rs::model::StaticModel::from_pretrained(&id, None, None, None)
-            .map_err(|e| format!("cannot load embedding model {id}: {e}"))?;
-        if model.dim() != DIM {
-            return Err(format!(
-                "embedding model {id} is {}-dimensional; the index stores {DIM}",
-                model.dim()
-            ));
-        }
-        Ok(Embedder { model, id })
-    }
-
-    pub fn id(&self) -> &str {
-        &self.id
-    }
-
-    pub fn encode(&self, texts: &[String]) -> Vec<Vec<f32>> {
-        self.model.encode(texts)
-    }
-
-    pub fn encode_query(&self, query: &str) -> Vec<f32> {
-        self.model.encode_single(query)
-    }
-}
+pub use crate::embedding::Embedder;
 
 /// The text a doc record is embedded from: its signature (title/heading), then the
 /// start of its body.
@@ -188,20 +152,17 @@ pub fn sync(
     }
     let cached_keys: HashSet<String> = vecs.keys().cloned().collect();
     if let Some(emb) = embedder {
-        let mut seen: HashSet<&str> = HashSet::new();
-        let misses: Vec<(&str, &str)> = todo
-            .iter()
-            .filter(|(_, _, k, _)| !vecs.contains_key(k) && seen.insert(k.as_str()))
-            .map(|(_, _, k, t)| (k.as_str(), t.as_str()))
-            .collect();
         let mut put = tx.prepare("INSERT OR REPLACE INTO embed_cache(key, vec) VALUES (?, ?)")?;
-        for chunk in misses.chunks(BATCH) {
-            let texts: Vec<String> = chunk.iter().map(|(_, t)| (*t).to_string()).collect();
-            for ((key, _), v) in chunk.iter().zip(emb.encode(&texts)) {
-                let blob = to_blob(&v);
-                put.execute(params![key, blob])?;
-                vecs.insert((*key).to_string(), blob);
+        for (_, _, key, text) in &todo {
+            if vecs.contains_key(key) {
+                continue;
             }
+            let v = emb
+                .encode_query(text)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+            let blob = to_blob(&v);
+            put.execute(params![key, blob])?;
+            vecs.insert(key.clone(), blob);
         }
     }
     {
@@ -244,6 +205,11 @@ pub fn sync(
 /// index and costs tens of milliseconds. A sync embeds every doc row it can, so one
 /// row stands for its set.
 pub fn has_vectors(conn: &Connection, site: Option<&str>) -> bool {
+    let site = if site.and_then(crate::docs::pydantic_category).is_some() {
+        Some("pydantic")
+    } else {
+        site
+    };
     let id: rusqlite::Result<i64> = match site {
         Some(s) => conn.query_row(
             "SELECT id FROM symbols WHERE repo = ? AND kind = 'doc' LIMIT 1",

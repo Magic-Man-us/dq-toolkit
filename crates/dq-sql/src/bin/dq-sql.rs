@@ -1,4 +1,8 @@
+#[path = "dq-sql/feedback.rs"]
+mod feedback;
+use dq_sql::session;
 use dq_sql::{cache_root, db, db_path, index, query, vectors};
+use feedback::checked;
 use std::path::PathBuf;
 
 fn main() {
@@ -18,6 +22,8 @@ fn main() {
         "embed" => cmd_embed(),
         "def" => cmd_def(&args[1..], json),
         "refs" => cmd_refs(&args[1..], json),
+        op @ ("get-citations" | "resolve-records" | "annotate-records" | "recall-records"
+        | "scan-index") => checked(feedback::run(op, &args[1..])),
         "search" => cmd_search(&args[1..], json),
         "get" => cmd_get(&args[1..], json),
         "fetch" => cmd_fetch(&args[1..], json),
@@ -140,43 +146,6 @@ fn cmd_embed() {
     if let Err(e) = embed_docs(&mut conn) {
         eprintln!("dq-sql embed: {e}");
         std::process::exit(1);
-    }
-}
-
-/// The search mode: `--mode`, else `$DQ_SEARCH_MODE`, else hybrid.
-fn search_mode(args: &[String]) -> query::SearchMode {
-    let raw = flag(args, "--mode").map(str::to_string).or_else(|| {
-        std::env::var("DQ_SEARCH_MODE")
-            .ok()
-            .filter(|s| !s.is_empty())
-    });
-    match raw {
-        None => query::SearchMode::Hybrid,
-        Some(m) => m.parse().unwrap_or_else(|e: String| {
-            eprintln!("dq-sql search: {e}");
-            std::process::exit(1);
-        }),
-    }
-}
-
-/// The query's embedding, when `mode` has a vector side and vectors exist under the
-/// filters; `None` (lexical) otherwise, with a note when the model fails to load.
-fn query_vector(
-    conn: &rusqlite::Connection,
-    mode: query::SearchMode,
-    query_str: &str,
-    site: Option<&str>,
-    kind: Option<&str>,
-) -> Option<Vec<f32>> {
-    if !query::wants_vectors(mode, kind) || !vectors::has_vectors(conn, site) {
-        return None;
-    }
-    match vectors::Embedder::load() {
-        Ok(emb) => Some(emb.encode_query(query_str)),
-        Err(e) => {
-            eprintln!("dq-sql search: {e}; using lexical");
-            None
-        }
     }
 }
 
@@ -338,6 +307,22 @@ fn cmd_search(args: &[String], json: bool) {
         );
         std::process::exit(1);
     }
+    let opts = &args[..args.iter().position(|a| a == "--").unwrap_or(args.len())];
+    let full = opts.iter().any(|a| a == "--full");
+    let cap = opts.iter().any(|a| a == "--max-chars");
+    if (full && !json) || (cap && !full) {
+        eprintln!("dq-sql: use --json --full [--max-chars N]");
+        std::process::exit(1);
+    }
+    let max_chars = if cap {
+        Some(
+            flag(opts, "--max-chars")
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0),
+        )
+    } else {
+        None
+    };
     let limit = flag(args, "-k")
         .or_else(|| flag(args, "--limit"))
         .and_then(|s| s.parse().ok())
@@ -345,42 +330,26 @@ fn cmd_search(args: &[String], json: bool) {
     let offset = flag(args, "--offset")
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
-    let mode = search_mode(args);
-    let (site, kind) = (flag(args, "--site"), flag(args, "--kind"));
-    let conn = open_db();
-    let qv = query_vector(&conn, mode, &query_str, site, kind);
-    let used = if qv.is_some() {
-        mode
-    } else {
-        query::SearchMode::Lexical
+    let option = |name| flag(args, name).map(str::to_owned);
+    let request = session::Search {
+        query: query_str,
+        mode: option("--mode"),
+        site: option("--site"),
+        kind: option("--kind"),
+        category: option("--category"),
+        task: option("--task"),
+        limit: Some(limit),
+        offset: Some(offset),
+        full,
+        hierarchical: opts.iter().any(|s| s == "--hierarchical"),
+        rerank: opts.iter().any(|s| s == "--rerank"),
+        max_chars,
     };
-    let (hits, total) = query_or_exit(
-        query::search_with(
-            &conn,
-            &query_str,
-            qv.as_deref(),
-            used,
-            site,
-            kind,
-            flag(args, "--category"),
-            limit,
-            offset,
-        ),
-        "search",
-    );
-    let json_rows: Vec<serde_json::Value> = hits.iter().map(|h| serde_json::json!({
-        "repo": h.repo, "path": h.path, "lang": h.lang, "signature": h.signature, "url": h.url,
-        "snippet": h.snippet, "truncated": h.truncated, "retrieve": h.retrieve,
-    })).collect();
+    let page = checked(session::search_once(&open_db(), &request, json));
     if json {
-        println!(
-            "{}",
-            serde_json::to_string(
-                &serde_json::json!({"results": json_rows, "total": total, "mode": used.as_str()})
-            )
-            .unwrap_or_default()
-        );
+        println!("{}", page.json());
     } else {
+        let hits = &page.hits;
         let table_rows: Vec<Vec<String>> = hits
             .iter()
             .map(|h| {
@@ -398,8 +367,7 @@ fn cmd_search(args: &[String], json: bool) {
             &table_rows,
         );
     }
-    let repos: Vec<String> = hits.iter().map(|h| h.repo.clone()).collect();
-    if let Some(note) = query::freshness_note(&conn, &repos) {
+    if let Some(note) = page.note {
         eprintln!("{note}");
     }
 }
@@ -416,15 +384,13 @@ fn cmd_get(args: &[String], json: bool) {
     }
     let conn = open_db();
     let recs = query_or_exit(query::get(&conn, &url), "get");
-    let json_rows: Vec<serde_json::Value> = recs
-        .iter()
-        .map(|r| {
-            serde_json::json!({
-                "repo": r.repo, "path": r.path, "lang": r.lang,
-                "signature": r.signature, "url": r.url, "body": r.body,
-            })
-        })
-        .collect();
+    if json {
+        feedback::remember(
+            recs.iter()
+                .map(|h| (&h.handle, h.repo.as_str(), h.url.as_str())),
+        );
+    }
+    let json_rows: Vec<_> = recs.iter().map(|r| serde_json::json!(r)).collect();
     let table_rows: Vec<Vec<String>> = recs
         .iter()
         .map(|r| vec![r.repo.clone(), r.path.clone(), r.body.clone()])
@@ -485,8 +451,16 @@ fn positional_args(args: &[String]) -> Vec<&str> {
         "--category",
         "--offset",
         "--mode",
+        "--task",
+        "--max-chars",
     ];
-    const BOOL_FLAGS: &[&str] = &["--json", "--context"];
+    const BOOL_FLAGS: &[&str] = &[
+        "--json",
+        "--context",
+        "--full",
+        "--rerank",
+        "--hierarchical",
+    ];
     let mut out = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -744,8 +718,11 @@ fn usage() {
     eprintln!(
         "  dq-sql embed                   Embed doc records into vectors (rebuild does this too)"
     );
-    eprintln!("  dq-sql search <q> [--site r] [--kind code|doc] [--category c] [--mode lexical|hybrid|vector] [-k n] [--offset n] [--json]");
+    eprintln!("  dq-sql search <q> [--hierarchical] [--rerank] [--task slug] [--site r] [--kind code|doc] [--category c] [--mode lexical|hybrid|vector] [-k n] [--offset n] [--json]");
+    eprintln!("                                 With --json, use --full [--max-chars n] for truncated matches");
     eprintln!("                                 Default mode: $DQ_SEARCH_MODE, else hybrid (lexical when no vectors)");
+    eprintln!("  dq-sql scan-index | resolve-records | get-citations | annotate-records [--human] | recall-records");
+    eprintln!("                                 Read a JSON request on stdin and emit JSON");
     eprintln!("  dq-sql get <url> [--json]      Fetch a record's full body by url");
     eprintln!("  dq-sql fetch <url> [--json]    Live-fetch a doc page (only a url already indexed as a doc record)");
     eprintln!("  dq-sql def <name> [--json]");

@@ -17,6 +17,20 @@ for b in dq-scan dq-sql dq-mcp dq-ingest; do
   [ -x "$SRC_BIN/$b" ] || { echo "missing $SRC_BIN/$b — build first (cargo build --workspace)"; exit 1; }
 done
 
+python3 - "$REPO/.claude-plugin/plugin.json" "$SRC_BIN/dq-mcp" <<'PYTHON'
+import json
+import subprocess
+import sys
+
+with open(sys.argv[1]) as manifest:
+    version = json.load(manifest)["version"]
+request = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
+reply = subprocess.check_output([sys.argv[2]], input=json.dumps(request) + "\n", text=True, timeout=10)
+actual = json.loads(reply)["result"]["serverInfo"]["version"]
+if actual != version:
+    sys.exit(f"MCP version {actual} differs from plugin version {version}")
+PYTHON
+
 T="$(mktemp -d)"
 # Cleanup must not decide the result: under `set -e` a failing EXIT trap turns a pass into exit 1.
 trap 'rm -rf "$T" 2>/dev/null || true' EXIT
@@ -28,7 +42,8 @@ mkdir -p "$T/plugin" "$T/data/bin" "$T/home" "$T/project"
 git -C "$REPO" ls-files -z --cached --others --exclude-standard | (cd "$REPO" && xargs -0 tar -cf -) | tar -xf - -C "$T/plugin"
 export HOME="$T/home" XDG_CACHE_HOME="$T/home/.cache" XDG_DATA_HOME="$T/home/.local/share"
 export CLAUDE_PLUGIN_ROOT="$T/plugin" CLAUDE_PLUGIN_DATA="$T/data" CLAUDE_PROJECT_DIR="$T/project"
-unset DQ_DOCS_ROOT DQ_SEARCH_MODE DQ_EMBED_MODEL
+# The minimal MCP environment below also uses the disposable HOME for its model cache.
+unset DQ_DOCS_ROOT DQ_SEARCH_MODE DQ_EMBED_MODEL HF_HOME DQ_FEEDBACK
 S="$T/plugin/scripts"
 
 # Install prebuilt binaries with the fingerprint ensure-binaries.sh expects, so it takes its
@@ -76,6 +91,19 @@ case "$reply" in
   *'mode'*'hybrid'*) pass "MCP server answers search_index (hybrid)" ;;
   *) fail "unexpected MCP reply: $reply" ;;
 esac
+
+# An opt-in CI check uses the same temporary public index and local model.
+if [ "${DQ_VERIFY_QUALITY:-0}" = 1 ]; then
+  for suite in search_eval pydantic_intents pydantic_identifiers; do
+    for strategy in baseline ranked; do
+      extra=()
+      if [ "$strategy" = ranked ]; then extra=(--rerank); fi
+      python3 "$REPO/scripts/bench_mcp.py" --bin-dir "$T/data/bin" --data-home "$XDG_DATA_HOME" \
+        --suite "$suite" --check-quality "${extra[@]}" || fail "retrieval quality $suite $strategy"
+    done
+  done
+  pass "retrieval quality on all public suites"
+fi
 
 # Next session, nothing changed: no reload.
 out="$(DQ_DOCS_FOREGROUND=1 "$S/doc-load-bg.sh")" || fail "second doc-load-bg.sh"

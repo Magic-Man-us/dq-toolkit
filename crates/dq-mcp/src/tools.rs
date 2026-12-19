@@ -1,7 +1,5 @@
-//! The dq tools: their MCP input schemas and the dispatch that maps each call to one
-//! or more `dq-sql` invocations. Lexical (BM25) search only; the engine is the query
-//! authority; this layer is typed glue. All but `fetch_doc_page` are read-only; `fetch_doc_page` performs
-//! a guarded outbound request, and only to a URL already present as a doc record.
+//! MCP schemas and dispatch for local search, citations and feedback.
+//! The engine owns retrieval, ranking and annotation validation.
 
 use crate::dq::{self, EngineError};
 use serde_json::{json, Value};
@@ -49,49 +47,20 @@ fn truncate(body: &str, max: usize) -> String {
     format!("{head}\n…[truncated to {max} chars]")
 }
 
-fn body_of_first(record: &Value) -> Option<&str> {
-    record
-        .get("results")
-        .and_then(|v| v.as_array())
-        .and_then(|a| a.first())
-        .and_then(|r| r.get("body"))
-        .and_then(|b| b.as_str())
-}
-
-/// Resolve each truncated hit's full body inline, so `search(full=true)` needs no
-/// follow-up `get_record`. One `get_record` per truncated hit; non-truncated hits already carry
-/// their complete content. With `max_chars`, an over-cap body is marked and the hit
-/// stays `truncated`.
-fn hydrate_full(value: &mut Value, max_chars: Option<i64>) -> Result<(), EngineError> {
-    let Some(hits) = value.get_mut("results").and_then(|v| v.as_array_mut()) else {
-        return Ok(());
-    };
-    for hit in hits.iter_mut() {
-        if !hit.get("truncated").and_then(|v| v.as_bool()).unwrap_or(false) {
-            continue;
-        }
-        let Some(url) = hit.get("url").and_then(|v| v.as_str()).map(str::to_string) else {
-            continue;
-        };
-        let (record, _) = dq::run("get", &argv(vec![], vec![url]))?;
-        let Some(body) = body_of_first(&record) else { continue };
-        let Some(obj) = hit.as_object_mut() else { continue };
-        match max_chars {
-            Some(max) if body.chars().count() as i64 > max => {
-                obj.insert("body".into(), Value::String(truncate(body, max as usize)));
-            }
-            _ => {
-                obj.insert("body".into(), Value::String(body.to_string()));
-                obj.insert("truncated".into(), Value::Bool(false));
-            }
-        }
-    }
-    Ok(())
-}
-
 fn tool_search(args: &Value) -> Result<Value, EngineError> {
     let query = require_str(args, "query")?;
     let mut flags: Vec<String> = Vec::new();
+    if args.get("task").is_some() {
+        let task = require_str(args, "task")?;
+        if task.len() > 64
+            || !task.bytes().enumerate().all(|(i, b)| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || (i > 0 && matches!(b, b'_' | b'-'))
+            })
+        {
+            return Err(EngineError("invalid task slug".into()));
+        }
+        flags.extend(["--task".into(), task]);
+    }
     if let Some(site) = str_arg(args, "site") {
         flags.extend(["--site".into(), site]);
     }
@@ -110,12 +79,27 @@ fn tool_search(args: &Value) -> Result<Value, EngineError> {
         flags.extend(["--offset".into(), offset.to_string()]);
     }
 
-    let (mut value, note) = dq::run("search", &argv(flags, vec![query]))?;
-    if bool_arg(args, "full") {
-        hydrate_full(&mut value, int_arg(args, "max_chars"))?;
+    if bool_arg(args, "hierarchical") {
+        flags.push("--hierarchical".into());
     }
+    if bool_arg(args, "rerank") {
+        flags.push("--rerank".into());
+    }
+    if bool_arg(args, "full") {
+        flags.push("--full".into());
+        if let Some(n) = int_arg(args, "max_chars") {
+            if n < 1 {
+                return Err(EngineError("max_chars must be positive".into()));
+            }
+            flags.extend(["--max-chars".into(), n.to_string()]);
+        }
+    }
+    let (mut value, note) = dq::run("search", &argv(flags, vec![query]))?;
     if let Value::Object(map) = &mut value {
-        map.insert("note".into(), note.map(Value::String).unwrap_or(Value::Null));
+        map.insert(
+            "note".into(),
+            note.map(Value::String).unwrap_or(Value::Null),
+        );
     }
     Ok(value)
 }
@@ -278,12 +262,53 @@ fn tool_sources(args: &Value) -> Result<Value, EngineError> {
 }
 
 /// Dispatch a `tools/call` to its engine query (or composed sequence).
+pub fn dispatch(
+    session: &mut dq_sql::session::Session,
+    name: &str,
+    args: &Value,
+) -> Result<Value, EngineError> {
+    if !matches!(name, "search_index" | "scan_index")
+        || std::env::var_os("DQ_DQ_SQL_BIN").is_some_and(|p| !p.is_empty())
+    {
+        return call(name, args);
+    }
+    if !args.is_object() {
+        return Err(EngineError("expected an arguments object".into()));
+    }
+    let input = serde_json::to_vec(args).map_err(|e| EngineError(e.to_string()))?;
+    if input.len() > 128 * 1024 {
+        return Err(EngineError("request exceeds 128 KiB".into()));
+    }
+    let value = if name == "search_index" {
+        session.search(&serde_json::from_slice(&input).map_err(|e| EngineError(e.to_string()))?)
+    } else {
+        session.scan(serde_json::from_slice(&input).map_err(|e| EngineError(e.to_string()))?)
+    }
+    .map_err(|e| EngineError(e.to_string()))?;
+    if serde_json::to_vec(&value)
+        .map_err(|e| EngineError(e.to_string()))?
+        .len()
+        > dq::MAX_OUTPUT_BYTES
+    {
+        return Err(EngineError(
+            "result too large, reduce limit or max_chars".into(),
+        ));
+    }
+    Ok(value)
+}
+
 pub fn call(name: &str, args: &Value) -> Result<Value, EngineError> {
     match name {
+        "scan_index" | "resolve_records" | "get_citations" | "annotate_records"
+        | "recall_records" => dq::run_json(&name.replace('_', "-"), args),
         "search_index" => tool_search(args),
         "get_record" => dq::run_with_note("get", &argv(vec![], vec![require_str(args, "url")?])),
-        "fetch_doc_page" => dq::run_with_note("fetch", &argv(vec![], vec![require_str(args, "url")?])),
-        "goto_definition" => dq::run_with_note("def", &argv(vec![], vec![require_str(args, "name")?])),
+        "fetch_doc_page" => {
+            dq::run_with_note("fetch", &argv(vec![], vec![require_str(args, "url")?]))
+        }
+        "goto_definition" => {
+            dq::run_with_note("def", &argv(vec![], vec![require_str(args, "name")?]))
+        }
         "find_references" => tool_refs(args),
         "explore_symbol" => tool_explore(args),
         "get_records" => tool_get_many(args),
@@ -298,22 +323,103 @@ pub fn call(name: &str, args: &Value) -> Result<Value, EngineError> {
 
 /// The `tools/list` payload: every tool's name, description, and input schema.
 pub fn definitions() -> Value {
+    let hierarchical = || json!({"type":"boolean","default":false,"description":"Experimental documentation-only page and section retrieval for prose questions. Returns a bounded candidate set."});
+    let rerank = || json!({"type":"boolean","default":false,"description":"Experimental local ranking of the first 20 documentation candidates by heading, page and links."});
     let optional_site = || json!({ "type": "string", "description": "Limit to one repo/doc set" });
+    let slug = || json!({ "type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,63}$" });
+    let record_id = || json!({ "type":"string","pattern":"^dq_[0-9a-f]{32}$" });
+    let ids = || json!({ "type":"array","items":record_id(),"minItems":1,"maxItems":16 });
     json!([
         {
+            "name": "scan_index",
+            "description": "Batch local code and docs searches. checks follows query order. Its hit indexes the deduplicated results array from zero. miss means no result, omitted means the byte budget was exhausted. Resolve selected IDs for evidence.",
+            "inputSchema": {
+                "type":"object", "additionalProperties":false, "required":["queries"],
+                "properties":{
+                    "queries":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string","minLength":1,"maxLength":512}},
+                    "kind":{"type":"string","enum":["code","doc"]},
+                    "site":{"type":"string","minLength":1,"maxLength":512,"pattern":r"\S"},
+                    "mode":{"type":"string","enum":["lexical","hybrid","vector"],"default":"lexical"},
+                    "task":slug(),
+                    "rerank":rerank(),
+                    "hierarchical":hierarchical(),
+                    "max_bytes":{"type":"integer","minimum":1024,"maximum":16384,"default":4096}
+                }
+            }
+        },
+        {
+            "name":"resolve_records",
+            "description":"Fetch current indexed text by ID. Check status, revision and truncation before using a record as evidence.",
+            "inputSchema":{
+                "type":"object","additionalProperties":false,"required":["ids"],
+                "properties":{
+                    "ids":ids(),
+                    "max_chars":{"type":"integer","minimum":1,"maximum":100000,"default":4000}
+                }
+            }
+        },
+        {
+            "name":"get_citations",
+            "description":"Resolve record IDs into citations without fetching record bodies. Check the revision against your evidence.",
+            "inputSchema":{
+                "type":"object","additionalProperties":false,"required":["ids"],
+                "properties":{
+                    "ids":ids(),
+                    "format":{"type":"string","enum":["markdown","json"],"default":"markdown"}
+                }
+            }
+        },
+        {
+            "name":"annotate_records",
+            "description":"Save local task-specific feedback after checking records. Use their exact IDs and revisions. Rate usefulness from 1 (low) to 5 (high). Reserve verified for evidence you tested. Never put sensitive information in labels.",
+            "annotations":{"readOnlyHint":false,"openWorldHint":false},
+            "inputSchema":{
+                "type":"object","additionalProperties":false,"required":["task","records"],
+                "properties":{
+                    "task":slug(),
+                    "records":{"type":"array","minItems":1,"maxItems":16,"items":{
+                        "type":"object","additionalProperties":false,"required":["id","revision","usefulness","outcome"],
+                        "properties":{
+                            "id":record_id(),
+                            "revision":{"type":"string","pattern":"^[0-9a-f]{32}$"},
+                            "usefulness":{"type":"integer","minimum":1,"maximum":5},
+                            "outcome":{"type":"string","enum":["verified","supporting","unhelpful","obsolete"]},
+                            "tags":{"type":"array","items":slug(),"maxItems":8},
+                            "alias":slug()
+                        }
+                    }}
+                }
+            }
+        },
+        {
+            "name":"recall_records",
+            "description":"Find local annotations by task, tag or alias. Verify current source text before relying on a saved annotation.",
+            "inputSchema":{
+                "type":"object","additionalProperties":false,
+                "anyOf":[{"required":["task"]},{"required":["tag"]},{"required":["alias"]}],
+                "properties":{
+                    "task":slug(),"tag":slug(),"alias":slug(),
+                    "limit":{"type":"integer","minimum":1,"maximum":50}
+                }
+            }
+        },
+        {
             "name": "search_index",
-            "description": "Search indexed symbols and docs. mode='hybrid' (default) fuses BM25 with semantic vector search over doc records, so a paraphrase finds the page that names it differently; 'lexical' is BM25 only (exact names and identifiers); 'vector' is semantic only. Code symbols are always matched lexically, and every mode falls back to lexical when no vectors are stored; the result's `mode` says which ran. kind='code'|'doc' scopes; site filters to one repo/doc set; category filters docs by llms.txt section. limit/offset paginate (offset skips leading matches); `total` reports the full match count regardless of limit/offset. Pass full=true to get each truncated hit's complete `body` inline (no follow-up `get_record`); otherwise, if a hit's `truncated` is true, call `get_record` with its url. With full=true, max_chars caps each fetched body (capped hits keep truncated=true).",
+            "description": "Search indexed symbols and docs. Use task to apply matching local feedback. Results include id and revision for citations and annotation. mode='hybrid' (default) fuses BM25 with semantic vector search over doc records, so a paraphrase finds the page that names it differently; 'lexical' is BM25 only (exact names and identifiers); 'vector' is semantic only. Code symbols are always matched lexically, and every mode falls back to lexical when no vectors are stored; the result's `mode` says which ran. kind='code'|'doc' scopes; site filters to one repo/doc set; category filters docs by llms.txt section. limit/offset paginate (offset skips leading matches); `total` counts all lexical matches or estimates the pool size for vector and hybrid modes. Pass full=true to get each truncated hit's complete `body` inline (no follow-up `get_record`); otherwise, if a hit's `truncated` is true, call `get_record` with its url. With full=true, max_chars caps each fetched body (capped hits keep truncated=true).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string", "minLength": 1, "description": "Full-text query" },
                     "site": optional_site(),
+                    "task": slug(),
+                    "rerank":rerank(),
+                    "hierarchical":hierarchical(),
                     "kind": { "type": "string", "enum": ["code", "doc"], "description": "Scope to code symbols or doc records" },
                     "category": { "type": "string", "description": "llms.txt section grouping (docs only)" },
                     "mode": { "type": "string", "enum": ["hybrid", "lexical", "vector"], "default": "hybrid", "description": "Ranking: BM25 + vectors fused, BM25 only, or vectors only" },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 5, "description": "Max results" },
                     "offset": { "type": "integer", "minimum": 0, "default": 0, "description": "Leading matches to skip (page start)" },
-                    "full": { "type": "boolean", "default": false, "description": "Resolve each truncated hit's full body inline (one extra engine call per truncated hit)" },
+                    "full": { "type": "boolean", "default": false, "description": "Resolve each truncated hit's full body inline in the same search" },
                     "max_chars": { "type": "integer", "minimum": 1, "description": "With full=true, cap each hydrated body to this many chars" }
                 },
                 "required": ["query"]
@@ -447,12 +553,42 @@ mod tests {
     fn definitions_expose_all_tools_with_schemas() {
         let defs = definitions();
         let tools = defs.as_array().expect("definitions is an array");
-        assert_eq!(tools.len(), 12);
+        assert_eq!(tools.len(), 17);
         for tool in tools {
             assert!(tool.get("name").and_then(Value::as_str).is_some());
             assert!(tool.get("description").and_then(Value::as_str).is_some());
             assert_eq!(tool["inputSchema"]["type"], "object");
         }
+    }
+
+    #[test]
+    fn reject_invalid_full_limit() {
+        assert!(tool_search(&json!({"query":"item","full":true,"max_chars":0})).is_err());
+    }
+
+    #[test]
+    fn reject_invalid_search_tasks_before_dispatch() {
+        for task in [
+            json!("--"),
+            json!("bad label"),
+            json!(4),
+            json!("x".repeat(65)),
+        ] {
+            assert!(tool_search(&json!({"query":"example","task":task})).is_err());
+        }
+    }
+
+    #[test]
+    fn reject_invalid_batches_before_dispatch() {
+        assert!(call("recall_records", &json!([]))
+            .unwrap_err()
+            .0
+            .contains("object"));
+        let oversized = json!({"queries":["x".repeat(128 * 1024)]});
+        assert!(call("scan_index", &oversized)
+            .unwrap_err()
+            .0
+            .contains("128 KiB"));
     }
 
     #[test]

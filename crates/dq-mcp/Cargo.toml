@@ -1,6 +1,6 @@
 [package]
 name = "dq-mcp"
-version = "0.1.0"
+version.workspace = true
 publish = false
 license = "MIT"
 edition = { workspace = true }
@@ -12,3 +12,4 @@ path = "src/main.rs"
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+dq-sql = { path = "../dq-sql" }

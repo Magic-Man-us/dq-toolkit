@@ -22,6 +22,10 @@ pub struct Ref {
 }
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SearchHit {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    #[serde(flatten)]
+    pub handle: crate::records::Handle,
     pub repo: String,
     pub path: String,
     pub lang: String,
@@ -111,6 +115,8 @@ fn excerpt(body: &str, query: &str, max: usize) -> (String, bool) {
 }
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct FullRecord {
+    #[serde(flatten)]
+    pub handle: crate::records::Handle,
     pub repo: String,
     pub path: String,
     pub lang: String,
@@ -124,16 +130,18 @@ pub struct FullRecord {
 /// then pull the full text here so callers never have to leave dq for the real page.
 pub fn get(conn: &Connection, url: &str) -> rusqlite::Result<Vec<FullRecord>> {
     let mut stmt = conn.prepare(
-        "SELECT repo, path, lang, signature, url, body FROM symbols WHERE url = ? LIMIT 20",
+        "SELECT repo, path, lang, signature, url, body, kind FROM symbols WHERE url = ? LIMIT 20",
     )?;
     let rows = stmt.query_map(params![url], |r| {
+        let body: String = r.get(5)?;
         Ok(FullRecord {
+            handle: handle(r, &body)?,
             repo: r.get(0)?,
             path: r.get(1)?,
             lang: r.get(2)?,
             signature: r.get(3)?,
             url: r.get(4)?,
-            body: r.get(5)?,
+            body,
         })
     })?;
     rows.collect()
@@ -348,6 +356,20 @@ fn fts_query_or(q: &str) -> String {
         .join(" OR ")
 }
 
+#[derive(Clone, Copy)]
+pub enum Output {
+    Preview,
+    Full { max_chars: usize },
+    Scan,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Window {
+    pub limit: usize,
+    pub offset: usize,
+    pub output: Output,
+}
+
 pub fn search(
     conn: &Connection,
     query: &str,
@@ -357,10 +379,46 @@ pub fn search(
     limit: usize,
     offset: usize,
 ) -> rusqlite::Result<(Vec<SearchHit>, i64)> {
+    lexical_window(
+        conn,
+        query,
+        site,
+        kind,
+        category,
+        Window {
+            limit: limit.clamp(1, 50),
+            offset,
+            output: Output::Preview,
+        },
+    )
+}
+
+fn lexical_window(
+    conn: &Connection,
+    query: &str,
+    site: Option<&str>,
+    kind: Option<&str>,
+    category: Option<&str>,
+    window: Window,
+) -> rusqlite::Result<(Vec<SearchHit>, i64)> {
+    if matches!(window.output, Output::Scan) {
+        // A scan only consumes the first hit. An empty first page means AND missed.
+        let expr = fts_query(query);
+        if expr.is_empty() {
+            return Ok((Vec::new(), 0));
+        }
+        let run = |expr: &str| run_fts(conn, expr, 0, query, site, kind, category, window);
+        let first = run(&expr)?;
+        if first.0.is_empty() {
+            let fallback = fts_query_or(query);
+            if fallback != expr {
+                return run(&fallback);
+            }
+        }
+        return Ok(first);
+    }
     match match_expr(conn, query, site, kind, category)? {
-        Some((expr, total)) => run_fts(
-            conn, &expr, total, query, site, kind, category, limit, offset,
-        ),
+        Some((expr, total)) => run_fts(conn, &expr, total, query, site, kind, category, window),
         None => Ok((Vec::new(), 0)),
     }
 }
@@ -461,12 +519,56 @@ pub fn search_with(
     limit: usize,
     offset: usize,
 ) -> rusqlite::Result<(Vec<SearchHit>, i64)> {
+    search_window(
+        conn,
+        Retrieval {
+            hierarchical: false,
+            query,
+            query_vec,
+            mode,
+            site,
+            kind,
+            category,
+        },
+        Window {
+            limit: limit.clamp(1, 50),
+            offset,
+            output: Output::Preview,
+        },
+    )
+}
+
+mod hierarchy;
+mod ranked;
+pub(crate) use ranked::Retrieval;
+
+fn search_window(
+    conn: &Connection,
+    request: Retrieval<'_>,
+    window: Window,
+) -> rusqlite::Result<(Vec<SearchHit>, i64)> {
+    if request.hierarchical {
+        return hierarchy::search(conn, request, window);
+    }
+    let Retrieval {
+        query,
+        query_vec,
+        mode,
+        site,
+        kind,
+        category,
+        ..
+    } = request;
     let qv = match query_vec {
         Some(v) if wants_vectors(mode, kind) && !query.trim().is_empty() => v,
-        _ => return search(conn, query, site, kind, category, limit, offset),
+        _ => return lexical_window(conn, query, site, kind, category, window),
     };
-    let limit = limit.clamp(1, 50);
-    let pool = POOL.max(offset + limit);
+    let Window {
+        offset,
+        limit,
+        output,
+    } = window;
+    let pool = POOL.max(offset.saturating_add(limit));
     let dense = vector_ids(conn, qv, site, kind, category, pool)?;
     let (ranked, total): (Vec<Candidate>, i64) = if mode == SearchMode::Vector {
         let deduped = rrf(&[(1.0, &dense)]);
@@ -483,7 +585,7 @@ pub fn search_with(
     };
     let ranked: Vec<i64> = ranked.into_iter().map(|c| c.id).collect();
     let page: Vec<i64> = ranked.into_iter().skip(offset).take(limit).collect();
-    Ok((hits_by_ids(conn, &page, query)?, total))
+    Ok((hits_by_ids(conn, &page, query, output)?, total))
 }
 
 /// A ranked search candidate: its row and the url it fuses on.
@@ -515,7 +617,7 @@ fn lexical_ids(
     n: usize,
 ) -> rusqlite::Result<Vec<Candidate>> {
     let mut sql = String::from(
-        "SELECT s.id, s.url FROM symbols_fts CROSS JOIN symbols s ON s.id = symbols_fts.rowid \
+        "SELECT s.id, CASE WHEN s.kind='code' THEN '' ELSE s.url END FROM symbols_fts CROSS JOIN symbols s ON s.id = symbols_fts.rowid \
          WHERE symbols_fts MATCH ?",
     );
     let mut binds: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(expr.to_string())];
@@ -594,12 +696,18 @@ fn rrf(lists: &[(f64, &[Candidate])]) -> Vec<Candidate> {
 }
 
 /// Hits for `ids`, in that order; ids with no row are skipped.
-fn hits_by_ids(conn: &Connection, ids: &[i64], query: &str) -> rusqlite::Result<Vec<SearchHit>> {
-    let mut stmt =
-        conn.prepare("SELECT repo, path, lang, signature, url, body FROM symbols WHERE id = ?")?;
+fn hits_by_ids(
+    conn: &Connection,
+    ids: &[i64],
+    query: &str,
+    output: Output,
+) -> rusqlite::Result<Vec<SearchHit>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT repo, path, lang, signature, url, body, kind FROM symbols WHERE id = ?",
+    )?;
     let mut hits = Vec::with_capacity(ids.len());
     for id in ids {
-        match stmt.query_row([id], |r| hit_from_row(r, query)) {
+        match stmt.query_row([id], |r| hit_from_row(r, query, output)) {
             Ok(h) => hits.push(h),
             Err(rusqlite::Error::QueryReturnedNoRows) => {}
             Err(e) => return Err(e),
@@ -617,6 +725,13 @@ fn count_fts(
     kind: Option<&str>,
     category: Option<&str>,
 ) -> rusqlite::Result<i64> {
+    if site.is_none() && kind.is_none() && category.is_none() {
+        return conn.query_row(
+            "SELECT count(*) FROM symbols_fts WHERE symbols_fts MATCH ?",
+            [match_expr],
+            |r| r.get(0),
+        );
+    }
     // CROSS JOIN pins symbols_fts as the driving table. With a plain JOIN and no
     // bm25() to anchor the plan, a site/kind filter lets the planner scan `symbols`
     // and re-evaluate the FTS MATCH per row — seconds on a large repo. CROSS JOIN
@@ -664,12 +779,40 @@ fn push_filters(
     }
 }
 
-/// A `SearchHit` from a `(repo, path, lang, signature, url, body)` row.
-fn hit_from_row(r: &rusqlite::Row, query: &str) -> rusqlite::Result<SearchHit> {
+fn handle(r: &rusqlite::Row, body: &str) -> rusqlite::Result<crate::records::Handle> {
+    Ok(crate::records::Handle::new(
+        &r.get::<_, String>(6)?,
+        &r.get::<_, String>(0)?,
+        &r.get::<_, String>(4)?,
+        &r.get::<_, String>(3)?,
+        body,
+    ))
+}
+
+fn hit_from_row(r: &rusqlite::Row, query: &str, output: Output) -> rusqlite::Result<SearchHit> {
     let url: String = r.get(4)?;
     let body: String = r.get(5)?;
-    let (snippet, truncated) = excerpt(&body, query, EXCERPT_CHARS);
+    let (snippet, mut truncated) = excerpt(&body, query, EXCERPT_CHARS);
+    let handle = handle(r, &body)?;
+    let body = match output {
+        Output::Full { max_chars } if truncated => {
+            let mut body = body;
+            if let Some((end, _)) = (max_chars < body.len())
+                .then(|| body.char_indices().nth(max_chars))
+                .flatten()
+            {
+                body.truncate(end);
+                body.push_str(&format!("\n…[truncated to {max_chars} chars]"));
+            } else {
+                truncated = false;
+            }
+            Some(body)
+        }
+        _ => None,
+    };
     Ok(SearchHit {
+        handle,
+        body,
         repo: r.get(0)?,
         path: r.get(1)?,
         lang: r.get(2)?,
@@ -694,35 +837,27 @@ fn run_fts(
     site: Option<&str>,
     kind: Option<&str>,
     category: Option<&str>,
-    limit: usize,
-    offset: usize,
+    window: Window,
 ) -> rusqlite::Result<(Vec<SearchHit>, i64)> {
-    let k = limit.clamp(1, 50) as i64;
-    let off = offset as i64;
-    let map = |r: &rusqlite::Row| hit_from_row(r, query);
-    // Select the full body and build a match-centered excerpt in Rust: SQLite's snippet()
-    // caps at 64 tokens, too short for a signature, and gives no truncation signal.
-    // bm25 weights: signature (col 0) 10× body (col 1) so name/title matches rank first.
-    let mut sql = String::from(
-        "SELECT s.repo, s.path, s.lang, s.signature, s.url, s.body \
-         FROM symbols_fts CROSS JOIN symbols s ON s.id = symbols_fts.rowid \
-         WHERE symbols_fts MATCH ?",
-    );
-    let mut binds: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(match_expr.to_string())];
+    let k = window.limit as i64;
+    let off = window.offset as i64;
+    // Rank row IDs first, fetching bodies only for the page. Unfiltered queries
+    // need no content-table join. Row ID breaks ties across pages.
+    let mut sql = String::from("SELECT symbols_fts.rowid FROM symbols_fts");
+    if site.is_some() || kind.is_some() || category.is_some() {
+        sql.push_str(" CROSS JOIN symbols s ON s.id=symbols_fts.rowid");
+    }
+    sql.push_str(" WHERE symbols_fts MATCH ?");
+    let mut binds: Vec<Box<dyn rusqlite::ToSql>> = vec![Box::new(match_expr.to_owned())];
     push_filters(&mut sql, &mut binds, site, kind, category);
-    // s.id is a stable, unique tiebreaker so rows that tie on bm25 keep a deterministic
-    // order across separate page queries — otherwise deep --offset paging can drop or
-    // repeat a row at a page boundary.
-    sql.push_str(" ORDER BY bm25(symbols_fts, 10.0, 1.0), s.id LIMIT ? OFFSET ?");
+    sql.push_str(" ORDER BY bm25(symbols_fts,10.0,1.0),symbols_fts.rowid LIMIT ? OFFSET ?");
     binds.push(Box::new(k));
     binds.push(Box::new(off));
-    let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(
-        rusqlite::params_from_iter(binds.iter().map(|b| b.as_ref())),
-        map,
-    )?;
-    let hits = rows.collect::<rusqlite::Result<Vec<SearchHit>>>()?;
-    Ok((hits, total))
+    let mut stmt = conn.prepare_cached(&sql)?;
+    let ids = stmt
+        .query_map(rusqlite::params_from_iter(binds), |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    Ok((hits_by_ids(conn, &ids, query, window.output)?, total))
 }
 
 /// Days after which a source's index is old enough to recommend refreshing.
@@ -813,7 +948,11 @@ mod search_quality_tests {
                 assert!(seen.insert(h.url), "a row repeated across pages");
             }
         }
-        assert_eq!(seen.len(), 6, "every row must appear exactly once across pages");
+        assert_eq!(
+            seen.len(),
+            6,
+            "every row must appear exactly once across pages"
+        );
     }
 
     #[test]
@@ -1116,12 +1255,27 @@ mod tests {
         let (safe, _) = search(&c, "alpha) OR \"", None, None, None, 5, 0).unwrap();
         assert!(safe.len() <= 1);
         assert_eq!(
-            search(&c, "alpha", Some("other"), None, None, 5, 0).unwrap().0.len(),
+            search(&c, "alpha", Some("other"), None, None, 5, 0)
+                .unwrap()
+                .0
+                .len(),
             0
         );
         // kind facet: seeded symbols are code
-        assert_eq!(search(&c, "alpha", None, Some("code"), None, 5, 0).unwrap().0.len(), 1);
-        assert_eq!(search(&c, "alpha", None, Some("doc"), None, 5, 0).unwrap().0.len(), 0);
+        assert_eq!(
+            search(&c, "alpha", None, Some("code"), None, 5, 0)
+                .unwrap()
+                .0
+                .len(),
+            1
+        );
+        assert_eq!(
+            search(&c, "alpha", None, Some("doc"), None, 5, 0)
+                .unwrap()
+                .0
+                .len(),
+            0
+        );
     }
 
     fn seed_many(n: usize) -> rusqlite::Connection {
@@ -1177,7 +1331,11 @@ mod tests {
         c.execute("INSERT INTO symbols(repo,path,lang,signature,body,url) VALUES('r','a.rs','rust','alpha only','only alpha','a.rs#L1-L1')", []).unwrap();
         c.execute("INSERT INTO symbols(repo,path,lang,signature,body,url) VALUES('r','b.rs','rust','beta only','only beta','b.rs#L1-L1')", []).unwrap();
         let (page0, total0) = search(&c, "alpha beta", None, None, None, 5, 0).unwrap();
-        assert_eq!(page0.len(), 2, "OR fallback returns rows matching any token");
+        assert_eq!(
+            page0.len(),
+            2,
+            "OR fallback returns rows matching any token"
+        );
         assert_eq!(total0, 2, "total is the OR set's total");
     }
 
@@ -1238,6 +1396,47 @@ mod tests {
         let mut v = vec![0.0f32; crate::vectors::DIM];
         v[i] = 1.0;
         v
+    }
+
+    #[test]
+    fn reranking_large_vector_pages_uses_one_candidate_pool() {
+        let (index, _) = index_vector_rows(&[("manual", "topic", "sample", "guide"); 65]);
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE feedback(task,id,revision,author,usefulness,outcome,updated);
+            INSERT INTO feedback(task) VALUES('design')",
+        )
+        .unwrap();
+        for mode in [SearchMode::Vector, SearchMode::Hybrid] {
+            let (hits, total) = Retrieval {
+                hierarchical: false,
+                query: "sample",
+                query_vec: Some(&axis(0)),
+                mode,
+                site: None,
+                kind: None,
+                category: None,
+            }
+            .ranked(
+                &index,
+                Window {
+                    limit: 50,
+                    offset: 9,
+                    output: Output::Preview,
+                },
+                false,
+                Some((&db, "design")),
+            )
+            .unwrap();
+            assert!(total >= 59);
+            assert_eq!(
+                hits.iter()
+                    .map(|h| &h.handle.id)
+                    .collect::<std::collections::HashSet<_>>()
+                    .len(),
+                50
+            );
+        }
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "dq-engine"
-version = "0.1.0"
+version.workspace = true
 publish = false
 license = "MIT"
 edition.workspace = true

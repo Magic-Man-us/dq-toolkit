@@ -137,7 +137,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
 ///   - `synchronous=NORMAL`: safe under WAL and much faster for the bulk-insert
 ///     index path. `code.db` is a derived cache, so the durability tradeoff is moot.
 ///   - `cache_size`/`mmap_size`/`temp_store`: speed up the read-heavy query path.
-fn tune(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn tune(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "PRAGMA busy_timeout = 5000;
          PRAGMA foreign_keys = ON;

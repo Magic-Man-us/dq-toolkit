@@ -1,22 +1,25 @@
 //! dq MCP server — a stdio JSON-RPC surface over the `dq-sql` engine.
 //!
 //! Reads newline-delimited JSON-RPC messages on stdin, dispatches `initialize` /
-//! `tools/list` / `tools/call` (+ `ping`), and writes responses on stdout. The 12
-//! query tools each shell to `dq-sql` (all read-only except `fetch_doc_page`, which makes a
-//! guarded outbound request to an already-indexed doc url); see [`tools`]. No HTTP
-//! client, no async runtime — `serde_json` is the only dependency.
+//! `tools/list` / `tools/call` (+ `ping`), and writes responses on stdout.
+//! The tools invoke `dq-sql` for local retrieval, citation and feedback.
+//! Only `fetch_doc_page` requests content from an indexed public URL.
 
 mod dq;
 mod tools;
 
 use dq::EngineError;
+use dq_sql::session::Session;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 
 /// MCP protocol version we default to when the client doesn't pin one.
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
-const INSTRUCTIONS: &str = "dq is a local code+docs index. `search_index` fuses BM25 full-text with \
+const INSTRUCTIONS: &str = "dq is a local code+docs index. Use `scan_index` for several queries, \
+`resolve_records` for selected IDs and `get_citations` for sources. After reviewing evidence, \
+`annotate_records` saves local ratings and labels. `recall_records` finds them again. \
+`search_index` fuses BM25 full-text with \
 semantic vectors over docs (mode='lexical' for exact names; kind='code'|'doc' to scope, site=<repo/set> to filter); `get_record` fetches a \
 record's full body by url; `fetch_doc_page` re-fetches a doc record's live page (only a url already in \
 the index, for a truncated or stale stored body); `goto_definition`/`find_references` are go-to-definition and \
@@ -25,6 +28,7 @@ find-references; `grep_source`/`ast_query` are regex and tree-sitter search over
 result carries a `note` when a queried source is stale — relay it.";
 
 fn main() {
+    let mut session = Session::default();
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = stdout.lock();
@@ -41,7 +45,7 @@ fn main() {
                 continue;
             }
         };
-        if let Some(response) = guard(&message, handle) {
+        if let Some(response) = guard(&message, |msg| handle(msg, &mut session)) {
             write_message(&mut out, &response);
         }
     }
@@ -70,7 +74,7 @@ fn write_message(out: &mut impl Write, message: &Value) {
 
 /// Dispatch one JSON-RPC message. Returns the response, or `None` for
 /// notifications (no `id`) and anything we intentionally don't answer.
-fn handle(message: &Value) -> Option<Value> {
+fn handle(message: &Value, session: &mut Session) -> Option<Value> {
     let method = message.get("method").and_then(Value::as_str)?;
     let id = message.get("id").cloned();
     let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -82,7 +86,7 @@ fn handle(message: &Value) -> Option<Value> {
             id.unwrap_or(Value::Null),
             json!({ "tools": tools::definitions() }),
         )),
-        "tools/call" => Some(tools_call(id.unwrap_or(Value::Null), &params)),
+        "tools/call" => Some(tools_call(id.unwrap_or(Value::Null), &params, session)),
         // Notifications (initialized, cancelled, …) and unknown notifications: ignore.
         _ if id.is_none() => None,
         other => Some(error(
@@ -106,7 +110,7 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
-fn tools_call(id: Value, params: &Value) -> Value {
+fn tools_call(id: Value, params: &Value, session: &mut Session) -> Value {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return error(id, -32602, "tools/call: missing tool name");
     };
@@ -115,7 +119,7 @@ fn tools_call(id: Value, params: &Value) -> Value {
 
     // Per MCP, a tool's own failure is a result with isError=true, not a
     // protocol-level error — the model sees the message and can adapt.
-    match tools::call(name, args) {
+    match tools::dispatch(session, name, args) {
         Ok(result) => success(
             id,
             json!({
@@ -144,6 +148,9 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn handle(message: &Value) -> Option<Value> {
+        super::handle(message, &mut Session::default())
+    }
 
     #[test]
     fn initialize_echoes_protocol_and_advertises_tools() {
@@ -158,7 +165,7 @@ mod tests {
     #[test]
     fn tools_list_returns_the_full_set() {
         let resp = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
-        assert_eq!(resp["result"]["tools"].as_array().unwrap().len(), 12);
+        assert_eq!(resp["result"]["tools"].as_array().unwrap().len(), 17);
     }
 
     #[test]

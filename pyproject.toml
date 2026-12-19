@@ -1,0 +1,41 @@
+[build-system]
+requires = ["hatchling>=1.27,<2", "packaging>=24"]
+build-backend = "hatchling.build"
+
+[project]
+name = "dq-toolkit"
+dynamic = ["version"]
+description = "Local code and documentation search with citations, batch queries and a stdio MCP server"
+readme = "python/README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{name = "Magic-Man"}]
+classifiers = [
+  "Programming Language :: Rust",
+  "Operating System :: POSIX :: Linux",
+  "Operating System :: MacOS :: MacOS X",
+]
+
+[project.urls]
+Repository = "https://github.com/Magic-Man-us/dq-toolkit"
+Issues = "https://github.com/Magic-Man-us/dq-toolkit/issues"
+
+[project.scripts]
+dq-sql = "dq_toolkit:sql"
+dq-mcp = "dq_toolkit:mcp"
+dq-scan = "dq_toolkit:scan"
+dq-ingest = "dq_toolkit:ingest"
+
+[tool.hatch.version]
+path = ".claude-plugin/plugin.json"
+pattern = '"version": "(?P<version>[^"]+)"'
+
+[tool.hatch.build.targets.wheel]
+packages = ["python/dq_toolkit"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+path = "python/build_wheel.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["/Cargo.toml", "/Cargo.lock", "/crates", "/.claude-plugin/plugin.json", "/config/doc_sets.toml", "/data/*.jsonl", "/python", "/LICENSE"]

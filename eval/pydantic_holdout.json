@@ -1,0 +1,236 @@
+{
+  "about": "Independent section-level holdout frozen before retrieval. No human review.",
+  "version": 1,
+  "k": 10,
+  "source_sha256": {
+    "pydantic.jsonl": "0a535d6ebca0cd4fe272535c8687fa3d3e9762c5f2607c8f9020a9d9275c7e00",
+    "pydantic_ai.jsonl": "a2552a58b17c420c081728591e6491a0ffae4f38cf9dcb9d9bc142820134880b",
+    "pydantic_settings.jsonl": "af916f2da67f03947f903a3c18fb29b2d9acd4429d9f2c942a62059dc2590b2d"
+  },
+  "counts": {
+    "ai": 3,
+    "graph": 3,
+    "harness": 3,
+    "settings": 3,
+    "core": 3,
+    "validation": 3
+  },
+  "queries": [
+    {
+      "q": "When incoming work spikes, how can I cap both active agent runs and those waiting in line?",
+      "site": "pydantic",
+      "family": "ai",
+      "title": "With backpressure: limit concurrent runs and queue depth",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/core-concepts/agent"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/core-concepts/agent#with-backpressure-limit-concurrent-runs-and-queue-depth"
+      ]
+    },
+    {
+      "q": "How do I keep a changing system prompt visible to other agents that continue the conversation?",
+      "site": "pydantic",
+      "family": "ai",
+      "title": "Appending system prompt changes",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/core-concepts/agent"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/core-concepts/agent#appending-system-prompt-changes"
+      ]
+    },
+    {
+      "q": "Do invalid text responses and tool outputs count against the same retry budget during a run?",
+      "site": "pydantic",
+      "family": "ai",
+      "title": "How output retries are enforced",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/core-concepts/agent"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/core-concepts/agent#how-output-retries-are-enforced"
+      ]
+    },
+    {
+      "q": "How can I advance a graph one step at a time so I can inspect intermediate results?",
+      "site": "pydantic",
+      "family": "graph",
+      "title": "Step-by-Step Execution",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/graph/builder"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/graph/builder#step-by-step-execution"
+      ]
+    },
+    {
+      "q": "Each graph branch returns a list. Which join reducer combines those lists into one flat collection?",
+      "site": "pydantic",
+      "family": "graph",
+      "title": "reduce_list_extend",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/graph/builder/joins"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/graph/builder/joins#reduce_list_extend"
+      ]
+    },
+    {
+      "q": "Can a graph start parallel work as each item arrives from an async generator?",
+      "site": "pydantic",
+      "family": "graph",
+      "title": "Spreading AsyncIterables",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/graph/builder/parallel"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/graph/builder/parallel#spreading-asynciterables"
+      ]
+    },
+    {
+      "q": "My agent crashed before saving its Docker workspace reference. How do I identify the leftover container?",
+      "site": "pydantic",
+      "family": "harness",
+      "title": "Find a lost container",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/harness/docker-container"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/harness/docker-container#find-a-lost-container"
+      ]
+    },
+    {
+      "q": "How can I put starter files and test dependencies in a SmolSandbox VM before handing it to the agent?",
+      "site": "pydantic",
+      "family": "harness",
+      "title": "Prepare a VM before the run",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/harness/smol-sandbox"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/harness/smol-sandbox#prepare-a-vm-before-the-run"
+      ]
+    },
+    {
+      "q": "How do I restrict a BoxLite sandbox to the hosts needed for downloading Python packages?",
+      "site": "pydantic",
+      "family": "harness",
+      "title": "Network access",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/harness/boxlite-sandbox"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/harness/boxlite-sandbox#network-access"
+      ]
+    },
+    {
+      "q": "Can I supply a list to my settings CLI by repeating the same option for each value?",
+      "site": "pydantic",
+      "family": "settings",
+      "title": "Variadic named options",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings#variadic-named-options"
+      ]
+    },
+    {
+      "q": "How do I prevent users of my settings CLI from choosing two conflicting flags together?",
+      "site": "pydantic",
+      "family": "settings",
+      "title": "Mutually Exclusive Groups",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings#mutually-exclusive-groups"
+      ]
+    },
+    {
+      "q": "Can I reuse my existing argparse parser when loading settings from command line arguments?",
+      "site": "pydantic",
+      "family": "settings",
+      "title": "Integrating with Existing Parsers",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings#integrating-with-existing-parsers"
+      ]
+    },
+    {
+      "q": "What can a custom validator raise to request the default value for a field?",
+      "site": "pydantic",
+      "family": "core",
+      "title": "PydanticUseDefault",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core#pydanticusedefault"
+      ]
+    },
+    {
+      "q": "Which pydantic-core function parses JSON bytes into Python objects and lets me control string caching?",
+      "site": "pydantic",
+      "family": "core",
+      "title": "from_json",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core#from_json"
+      ]
+    },
+    {
+      "q": "How can a core schema check that the supplied class derives from a particular base class?",
+      "site": "pydantic",
+      "family": "core",
+      "title": "is_subclass_schema",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core_schema"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core_schema#is_subclass_schema"
+      ]
+    },
+    {
+      "q": "Can I generate different field aliases for reading input and serializing output on the same model?",
+      "site": "pydantic",
+      "family": "validation",
+      "title": "Using an `AliasGenerator",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/concepts/alias"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/concepts/alias#using-an-aliasgenerator"
+      ]
+    },
+    {
+      "q": "How do I distinguish a Pydantic dataclass from a standard library dataclass at runtime?",
+      "site": "pydantic",
+      "family": "validation",
+      "title": "Checking if a dataclass is a Pydantic dataclass",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/concepts/dataclasses"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/concepts/dataclasses#checking-if-a-dataclass-is-a-pydantic-dataclass"
+      ]
+    },
+    {
+      "q": "If a model field defaults to an empty list, will changes to one instance affect another?",
+      "site": "pydantic",
+      "family": "validation",
+      "title": "Mutable default values",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/concepts/fields"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/concepts/fields#mutable-default-values"
+      ]
+    }
+  ]
+}

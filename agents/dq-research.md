@@ -42,9 +42,17 @@ does not have to spend its context searching; return the answer tightly.
 
 Use the dq MCP tools as the sole search surface.
 
+For several questions, use `scan_index(queries, task?, max_bytes?)`. Follow each zero-based
+`checks[].hit` into `results`. Retry omitted checks in a smaller batch. Read selected evidence with
+`resolve_records(ids, max_chars?)` and use `get_citations(ids, format?)` after confirming the revision.
+For prior work, use `recall_records(task?, tag?, alias?)` with at least one filter and recheck the source.
+Only when asked to save feedback, call `annotate_records(task, records)` after reviewing evidence.
+Use the observed ID and revision, a usefulness score from 1 to 5 and an outcome. Keep labels free of
+sensitive data. Only pass a task to search when you want its saved ratings to influence the order.
+
 | Intent | MCP tool |
 |--------|----------|
-| Full-text over docs and code (paginate with `offset`; `total` reports all matches) | `mcp__plugin_dq-toolkit_dq__search_index(query, kind?, site?, category?, limit?, offset?, full?, max_chars?)` |
+| Full-text over docs and code (paginate with `offset`; `total` counts lexical matches and estimates vector or hybrid results) | `mcp__plugin_dq-toolkit_dq__search_index(query, task?, kind?, site?, category?, limit?, offset?, full?, max_chars?)` |
 | Fetch a record's complete body | `mcp__plugin_dq-toolkit_dq__get_record(url)` |
 | Re-fetch a doc record's **live** page (only a url already in the index; for a truncated or stale stored body) | `mcp__plugin_dq-toolkit_dq__fetch_doc_page(url)` |
 | Fetch many bodies in one call | `mcp__plugin_dq-toolkit_dq__get_records(urls, max_chars?)` |
@@ -57,15 +65,17 @@ Use the dq MCP tools as the sole search surface.
 | List doc sets | `mcp__plugin_dq-toolkit_dq__list_sources(kind="doc")` |
 | Inspect DB schema | `mcp__plugin_dq-toolkit_dq__inspect_schema()` |
 
-Each `search_index` hit is a uniform record: `{repo, path, url, signature, lang, snippet, truncated, retrieve}`. The `snippet` is a match-centered ~2k excerpt, often enough on its own; with `full=true` a truncated hit also carries `body`.
+Each `search_index` hit is a uniform record: `{id, revision, kind, repo, path, url, signature, lang, snippet, truncated, retrieve}`. The `snippet` is a match-centered ~2k excerpt, often enough on its own; with `full=true` a truncated hit also carries `body`.
 
-Every tool carries a `note` (most also wrap a `results` array; `explore_symbol` returns `{definitions, references, total_references, note}`). Relay `note` to the caller when present: it signals a stale source and recommends a refresh.
+Search results can include a `note` (most also wrap a `results` array; `explore_symbol` returns `{definitions, references, total_references, note}`). Relay `note` to the caller when present: it signals a stale source and recommends a refresh.
 
-The contract (do this exactly): prefer `search_index(query, full=True)`: each truncated hit then comes back with its complete `body` inline, so you need no follow-up call. If you searched without it and a hit's `truncated` is true, call `mcp__plugin_dq-toolkit_dq__get_record(url)` for the full body. Never stop at a truncated snippet and never reconstruct: the complete text is one call away. If the *stored* body itself is truncated or looks stale, `fetch_doc_page(url)` re-fetches that same record's live page, but only a url already in the index; never fetch a url that isn't a doc record, and never to discover new pages.
+For one focused lookup, prefer `search_index(query, full=True)`: each truncated hit then comes back with its complete `body` inline, so you need no follow-up call. If you searched without it and a hit's `truncated` is true, call `mcp__plugin_dq-toolkit_dq__get_record(url)` for the full body. Never stop at a truncated snippet and never reconstruct: the complete text is one call away. If the *stored* body itself is truncated or looks stale, `fetch_doc_page(url)` re-fetches that same record's live page, but only a url already in the index; never fetch a url that isn't a doc record, and never to discover new pages.
 
 Call `list_repos()` (or a broad `search_index` reading each hit's `repo`) when unsure what's available: you do not inherit the session's catalog, so discover here rather than assume.
 
 ## Method
+
+For exact documentation identifiers, try `rerank=true` with `search_index` or `scan_index`. Keep the default for prose questions. Verify the section at the returned URL before citing it.
 
 1. If the right set/repo isn't obvious, discover it (`list_repos()`, or a broad `search_index`
    and read the `repo` of the hits) before narrowing; never invent a set name.

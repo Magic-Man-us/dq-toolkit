@@ -1,7 +1,8 @@
 .PHONY: all build release clean check test fmt lint rebuild bench bench-store plugin deploy refresh audit install-hooks test-install
 
 CARGO := cargo
-CACHE_DIR := $(HOME)/.claude/plugins/cache/local/dq-toolkit/0.1.0
+PLUGIN_VERSION = $(shell sed -n 's/^  "version": "\([^"]*\)".*/\1/p' .claude-plugin/plugin.json)
+CACHE_DIR = $(HOME)/.claude/plugins/cache/local/dq-toolkit/$(PLUGIN_VERSION)
 
 all: build
 
@@ -83,6 +84,7 @@ refresh:
 	fi
 
 deploy: plugin
+	@test -n "$(PLUGIN_VERSION)" || { echo "Missing plugin version"; exit 1; }
 	@if [ -d "$(CACHE_DIR)" ]; then \
 		rsync -a --delete bin/ $(CACHE_DIR)/bin/; \
 		rsync -a --delete config/ $(CACHE_DIR)/config/; \

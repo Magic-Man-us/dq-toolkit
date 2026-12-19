@@ -16,7 +16,7 @@ ring = "0.17"
 rusqlite = { version = "0.41", features = ["bundled"] }
 sqlite-vec = "0.1.9"
 kitoken = { version = "0.11.1", default-features = false, features = ["std","convert-tokenizers","normalization","regex-unicode","regex-perf"] }
-safetensors = "0.5"
+safetensors = "0.8"
 half = "2"
 hf-hub = { version = "0.5", default-features = false, features = ["ureq"] }
 serde = { workspace = true }

@@ -19,11 +19,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-15, macos-15-intel]
+        # Smoke-test one Linux wheel on PRs. Add ARM64 only for release tags.
+        os: ${{ fromJSON(github.ref_type == 'tag' && '["ubuntu-22.04","ubuntu-22.04-arm"]' || '["ubuntu-22.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
-    env:
-      MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -39,11 +38,7 @@ jobs:
           rustup default stable
           uv build --wheel --out-dir wheels
           mkdir dist
-          if [ "$RUNNER_OS" = Linux ]; then
-            uvx --with patchelf auditwheel repair -w dist wheels/*.whl
-          else
-            cp wheels/*.whl dist/
-          fi
+          uvx --with patchelf auditwheel repair -w dist wheels/*.whl
           uvx twine check --strict dist/*.whl
       - name: Test the installed wheel
         run: PYTHONPATH="$PWD/scripts" uv run --no-project --python 3.12 scripts/test-wheel.py dist/*.whl
@@ -66,6 +61,9 @@ jobs:
           pattern: wheel-*
           merge-multiple: true
           path: dist
-      - name: Check all four wheels arrived
-        run: test "$(find dist -name '*.whl' | wc -l)" -eq 4
+      - name: Check both Linux architectures
+        run: |
+          test "$(find dist -name '*.whl' | wc -l)" -eq 2
+          test -f dist/*manylinux*x86_64.whl
+          test -f dist/*manylinux*aarch64.whl
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

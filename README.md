@@ -6,7 +6,7 @@ Local-first **documentation and code search** for Claude Code. Ask *"signature o
 
 ### Standalone CLI and MCP server
 
-The release candidate bundles the four native commands and a documentation snapshot. Install the exact prerelease on a supported Linux or macOS host with Python 3.10 or newer.
+The 0.2.0 release candidate bundles the four native commands and a documentation snapshot. Its existing macOS wheels remain available. Automated builds for subsequent releases target Linux x86-64 and ARM64. Install the exact prerelease on a supported Linux or macOS host with Python 3.10 or newer.
 
 ```bash
 uv tool install dq-toolkit==0.2.0rc1

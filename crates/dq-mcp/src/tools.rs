@@ -79,6 +79,12 @@ fn tool_search(args: &Value) -> Result<Value, EngineError> {
         flags.extend(["--offset".into(), offset.to_string()]);
     }
 
+    if bool_arg(args, "hierarchical") {
+        flags.push("--hierarchical".into());
+    }
+    if bool_arg(args, "rerank") {
+        flags.push("--rerank".into());
+    }
     if bool_arg(args, "full") {
         flags.push("--full".into());
         if let Some(n) = int_arg(args, "max_chars") {
@@ -256,6 +262,41 @@ fn tool_sources(args: &Value) -> Result<Value, EngineError> {
 }
 
 /// Dispatch a `tools/call` to its engine query (or composed sequence).
+pub fn dispatch(
+    session: &mut dq_sql::session::Session,
+    name: &str,
+    args: &Value,
+) -> Result<Value, EngineError> {
+    if !matches!(name, "search_index" | "scan_index")
+        || std::env::var_os("DQ_DQ_SQL_BIN").is_some_and(|p| !p.is_empty())
+    {
+        return call(name, args);
+    }
+    if !args.is_object() {
+        return Err(EngineError("expected an arguments object".into()));
+    }
+    let input = serde_json::to_vec(args).map_err(|e| EngineError(e.to_string()))?;
+    if input.len() > 128 * 1024 {
+        return Err(EngineError("request exceeds 128 KiB".into()));
+    }
+    let value = if name == "search_index" {
+        session.search(&serde_json::from_slice(&input).map_err(|e| EngineError(e.to_string()))?)
+    } else {
+        session.scan(serde_json::from_slice(&input).map_err(|e| EngineError(e.to_string()))?)
+    }
+    .map_err(|e| EngineError(e.to_string()))?;
+    if serde_json::to_vec(&value)
+        .map_err(|e| EngineError(e.to_string()))?
+        .len()
+        > dq::MAX_OUTPUT_BYTES
+    {
+        return Err(EngineError(
+            "result too large, reduce limit or max_chars".into(),
+        ));
+    }
+    Ok(value)
+}
+
 pub fn call(name: &str, args: &Value) -> Result<Value, EngineError> {
     match name {
         "scan_index" | "resolve_records" | "get_citations" | "annotate_records"
@@ -282,6 +323,8 @@ pub fn call(name: &str, args: &Value) -> Result<Value, EngineError> {
 
 /// The `tools/list` payload: every tool's name, description, and input schema.
 pub fn definitions() -> Value {
+    let hierarchical = || json!({"type":"boolean","default":false,"description":"Experimental documentation-only page and section retrieval for prose questions. Returns a bounded candidate set."});
+    let rerank = || json!({"type":"boolean","default":false,"description":"Experimental local ranking of the first 20 documentation candidates by heading, page and links."});
     let optional_site = || json!({ "type": "string", "description": "Limit to one repo/doc set" });
     let slug = || json!({ "type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,63}$" });
     let record_id = || json!({ "type":"string","pattern":"^dq_[0-9a-f]{32}$" });
@@ -298,6 +341,8 @@ pub fn definitions() -> Value {
                     "site":{"type":"string","minLength":1,"maxLength":512,"pattern":r"\S"},
                     "mode":{"type":"string","enum":["lexical","hybrid","vector"],"default":"lexical"},
                     "task":slug(),
+                    "rerank":rerank(),
+                    "hierarchical":hierarchical(),
                     "max_bytes":{"type":"integer","minimum":1024,"maximum":16384,"default":4096}
                 }
             }
@@ -367,6 +412,8 @@ pub fn definitions() -> Value {
                     "query": { "type": "string", "minLength": 1, "description": "Full-text query" },
                     "site": optional_site(),
                     "task": slug(),
+                    "rerank":rerank(),
+                    "hierarchical":hierarchical(),
                     "kind": { "type": "string", "enum": ["code", "doc"], "description": "Scope to code symbols or doc records" },
                     "category": { "type": "string", "description": "llms.txt section grouping (docs only)" },
                     "mode": { "type": "string", "enum": ["hybrid", "lexical", "vector"], "default": "hybrid", "description": "Ranking: BM25 + vectors fused, BM25 only, or vectors only" },

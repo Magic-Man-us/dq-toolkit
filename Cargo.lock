@@ -292,7 +292,7 @@ dependencies = [
 
 [[package]]
 name = "dq-engine"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "regex",
  "reqwest",
@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "dq-ingest"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "dq-engine",
  "regex",
@@ -316,15 +316,16 @@ dependencies = [
 
 [[package]]
 name = "dq-mcp"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
+ "dq-sql",
  "serde",
  "serde_json",
 ]
 
 [[package]]
 name = "dq-scan"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "dq-engine",
  "regex",
@@ -341,19 +342,21 @@ dependencies = [
 
 [[package]]
 name = "dq-sql"
-version = "0.1.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "dq-engine",
  "dq-scan",
  "half",
  "hf-hub",
  "kitoken",
+ "percent-encoding",
  "ring",
  "rusqlite",
  "safetensors",
  "serde",
  "serde_json",
  "sqlite-vec",
+ "url",
 ]
 
 [[package]]

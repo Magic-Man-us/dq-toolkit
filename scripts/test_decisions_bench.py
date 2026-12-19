@@ -18,6 +18,27 @@ class BenchmarkTests(unittest.TestCase):
         self.docs = {("strands", u): ("Section", "example" * 1000) for u in self.urls}
         self.payload = bench.request(self.item, self.urls, self.docs)
 
+    @patch.dict("os.environ", {"OPENAI_API_KEY": "unused"})
+    @patch.object(bench.http.client, "HTTPSConnection")
+    def test_usage_counts_only_returned_token_fields(self, connection):
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = (
+            b'{"answers":[],"usage":{"input_tokens":100,"output_tokens":0,"unused":1}}'
+        )
+        usage = {}
+        bench.post(self.payload, usage)
+        bench.post(self.payload, usage)
+        self.assertEqual(
+            usage,
+            {
+                "input_tokens": 200,
+                "input_tokens_responses": 2,
+                "output_tokens": 0,
+                "output_tokens_responses": 2,
+            },
+        )
+
     def test_pinned_sources_only(self):
         with self.assertRaises(KeyError):
             bench.request(self.item, ["unknown"], self.docs)

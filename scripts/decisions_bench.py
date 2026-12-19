@@ -70,7 +70,7 @@ def validate_home(home):
         conn.close()
 
 
-def search(binary, home, mode, item):
+def search(binary, home, mode, item, local_rerank=False):
     env = {
         k: v
         for k, v in os.environ.items()
@@ -92,6 +92,8 @@ def search(binary, home, mode, item):
         "--",
         item["q"],
     ]
+    if local_rerank:
+        cmd.insert(2, "--rerank")
     data = json.loads(
         subprocess.run(cmd, env=env, capture_output=True, timeout=30, check=True).stdout
     )
@@ -137,7 +139,7 @@ def request(item, urls, docs):
     }
 
 
-def post(payload):
+def post(payload, usage):
     conn = http.client.HTTPSConnection("api.openai.com", timeout=20)
     try:
         conn.request(
@@ -152,14 +154,21 @@ def post(payload):
         response = conn.getresponse()
         if response.status != 200:
             return None, f"http_{response.status}"
-        return json.loads(response.read(1_000_000))["answers"], None
+        data = json.loads(response.read(1_000_000))
+        counts = data.get("usage")
+        if isinstance(counts, dict):
+            for key in ("input_tokens", "output_tokens", "total_tokens"):
+                if type(counts.get(key)) is int:
+                    usage[key] = usage.get(key, 0) + counts[key]
+                    usage[key + "_responses"] = usage.get(key + "_responses", 0) + 1
+        return data["answers"], None
     finally:
         conn.close()
 
 
-def rerank(urls, payload):
+def rerank(urls, payload, usage=None):
     try:
-        answers, error = post(payload)
+        answers, error = post(payload, usage if usage is not None else {})
         if error:
             return urls, error
         scores = {}
@@ -212,6 +221,11 @@ def main():
     parser.add_argument("--bin", type=Path, required=True)
     parser.add_argument("--mode", choices=["hybrid", "lexical"], default="hybrid")
     parser.add_argument("--limit", type=int, choices=range(1, 19), default=18)
+    parser.add_argument(
+        "--rerank",
+        action="store_true",
+        help="Start from the local top-20 reranker before selecting five excerpts",
+    )
     parser.add_argument("--send", action="store_true")
     args = parser.parse_args()
     if args.send and not os.environ.get("OPENAI_API_KEY"):
@@ -221,16 +235,18 @@ def main():
     cache = []
     for item in items[: args.limit]:
         start = time.perf_counter()
-        urls = search(args.bin, args.data_home, args.mode, item)
+        urls = search(args.bin, args.data_home, args.mode, item, args.rerank)
         latency = time.perf_counter() - start
         cache.append((item, urls, latency, request(item, urls, docs)))
     result = {
         "mode": args.mode,
+        "local_rerank": args.rerank,
         "local": summary(
             [rank(i, u) for i, u, _, _ in cache], [t for _, _, t, _ in cache]
         ),
     }
     if args.send:
+        usage = {}
         errors = {}
         ranks, elapsed = [], []
         calls = 0
@@ -238,7 +254,7 @@ def main():
             start = time.perf_counter()
             if urls:
                 calls += 1
-                urls, error = rerank(urls, payload)
+                urls, error = rerank(urls, payload, usage)
                 if error in {
                     "http_400",
                     "http_401",
@@ -253,7 +269,12 @@ def main():
                     errors[error] = errors.get(error, 0) + 1
             elapsed.append(latency + time.perf_counter() - start)
             ranks.append(rank(item, urls))
-        result.update(decisions=summary(ranks, elapsed), calls=calls, fallbacks=errors)
+        result.update(
+            decisions=summary(ranks, elapsed),
+            calls=calls,
+            fallbacks=errors,
+            usage=usage,
+        )
     print(json.dumps(result, indent=2))
     if args.send and (errors or not calls):
         sys.exit("Incomplete Decisions comparison. Do not use this run for release.")

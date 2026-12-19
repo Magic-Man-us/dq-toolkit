@@ -205,6 +205,11 @@ pub fn sync(
 /// index and costs tens of milliseconds. A sync embeds every doc row it can, so one
 /// row stands for its set.
 pub fn has_vectors(conn: &Connection, site: Option<&str>) -> bool {
+    let site = if site.and_then(crate::docs::pydantic_category).is_some() {
+        Some("pydantic")
+    } else {
+        site
+    };
     let id: rusqlite::Result<i64> = match site {
         Some(s) => conn.query_row(
             "SELECT id FROM symbols WHERE repo = ? AND kind = 'doc' LIMIT 1",

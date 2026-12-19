@@ -1,7 +1,4 @@
-//! Thin wrapper over the `dq-sql` engine binary. Every tool runs
-//! `dq-sql <op> <args> --json`, so the engine stays the single source of query
-//! truth and this server is just the typed MCP surface over it.
-
+//! Subprocess transport for auxiliary tools and explicit DQ_DQ_SQL_BIN overrides.
 use serde_json::Value;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -9,7 +6,7 @@ use std::process::{Command, Output, Stdio};
 
 /// Refuse to parse stdout past this size rather than buffering a runaway result
 /// set (e.g. an unbounded grep/refs/ast) and doubling it as a JSON tree.
-const MAX_OUTPUT_BYTES: usize = 8_000_000;
+pub const MAX_OUTPUT_BYTES: usize = 8_000_000;
 
 /// A failed engine call, carrying a message suitable for an MCP tool error.
 pub struct EngineError(pub String);

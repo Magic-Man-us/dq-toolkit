@@ -1,0 +1,71 @@
+name: Publish DQ wheels
+
+on:
+  push:
+    tags: ['dq-toolkit--v*']
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/publish.yml
+      - pyproject.toml
+      - python/**
+      - scripts/test-wheel.py
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          enable-cache: false
+      - name: Verify tag matches plugin
+        if: github.ref_type == 'tag'
+        run: test "$GITHUB_REF_NAME" = "dq-toolkit--v$(jq -r .version .claude-plugin/plugin.json)"
+      - name: Build native commands and wheel
+        run: |
+          rustup default stable
+          uv build --wheel --out-dir wheels
+          mkdir dist
+          if [ "$RUNNER_OS" = Linux ]; then
+            uvx --with patchelf auditwheel repair -w dist wheels/*.whl
+          else
+            cp wheels/*.whl dist/
+          fi
+          uvx twine check --strict dist/*.whl
+      - name: Test the installed wheel
+        run: PYTHONPATH="$PWD/scripts" uv run --no-project --python 3.12 scripts/test-wheel.py dist/*.whl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: wheel-${{ matrix.os }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  publish:
+    needs: wheels
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'Magic-Man-us/dq-toolkit'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: wheel-*
+          merge-multiple: true
+          path: dist
+      - name: Check all four wheels arrived
+        run: test "$(find dist -name '*.whl' | wc -l)" -eq 4
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

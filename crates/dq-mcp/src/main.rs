@@ -9,6 +9,7 @@ mod dq;
 mod tools;
 
 use dq::EngineError;
+use dq_sql::session::Session;
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 
@@ -27,6 +28,7 @@ find-references; `grep_source`/`ast_query` are regex and tree-sitter search over
 result carries a `note` when a queried source is stale — relay it.";
 
 fn main() {
+    let mut session = Session::default();
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = stdout.lock();
@@ -43,7 +45,7 @@ fn main() {
                 continue;
             }
         };
-        if let Some(response) = guard(&message, handle) {
+        if let Some(response) = guard(&message, |msg| handle(msg, &mut session)) {
             write_message(&mut out, &response);
         }
     }
@@ -72,7 +74,7 @@ fn write_message(out: &mut impl Write, message: &Value) {
 
 /// Dispatch one JSON-RPC message. Returns the response, or `None` for
 /// notifications (no `id`) and anything we intentionally don't answer.
-fn handle(message: &Value) -> Option<Value> {
+fn handle(message: &Value, session: &mut Session) -> Option<Value> {
     let method = message.get("method").and_then(Value::as_str)?;
     let id = message.get("id").cloned();
     let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -84,7 +86,7 @@ fn handle(message: &Value) -> Option<Value> {
             id.unwrap_or(Value::Null),
             json!({ "tools": tools::definitions() }),
         )),
-        "tools/call" => Some(tools_call(id.unwrap_or(Value::Null), &params)),
+        "tools/call" => Some(tools_call(id.unwrap_or(Value::Null), &params, session)),
         // Notifications (initialized, cancelled, …) and unknown notifications: ignore.
         _ if id.is_none() => None,
         other => Some(error(
@@ -108,7 +110,7 @@ fn initialize(params: &Value) -> Value {
     })
 }
 
-fn tools_call(id: Value, params: &Value) -> Value {
+fn tools_call(id: Value, params: &Value, session: &mut Session) -> Value {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return error(id, -32602, "tools/call: missing tool name");
     };
@@ -117,7 +119,7 @@ fn tools_call(id: Value, params: &Value) -> Value {
 
     // Per MCP, a tool's own failure is a result with isError=true, not a
     // protocol-level error — the model sees the message and can adapt.
-    match tools::call(name, args) {
+    match tools::dispatch(session, name, args) {
         Ok(result) => success(
             id,
             json!({
@@ -146,6 +148,9 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn handle(message: &Value) -> Option<Value> {
+        super::handle(message, &mut Session::default())
+    }
 
     #[test]
     fn initialize_echoes_protocol_and_advertises_tools() {

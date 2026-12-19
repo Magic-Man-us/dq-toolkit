@@ -1,0 +1,382 @@
+{
+  "about": "Authored questions grounded in selected sections before retrieval. No independent human review.",
+  "version": 1,
+  "k": 10,
+  "source_sha256": {
+    "pydantic.jsonl": "0a535d6ebca0cd4fe272535c8687fa3d3e9762c5f2607c8f9020a9d9275c7e00",
+    "pydantic_ai.jsonl": "a2552a58b17c420c081728591e6491a0ffae4f38cf9dcb9d9bc142820134880b",
+    "pydantic_settings.jsonl": "af916f2da67f03947f903a3c18fb29b2d9acd4429d9f2c942a62059dc2590b2d"
+  },
+  "counts": {
+    "ai": 5,
+    "graph": 5,
+    "harness": 5,
+    "settings": 5,
+    "core": 5,
+    "validation": 5
+  },
+  "queries": [
+    {
+      "q": "How can I swap the production dependency object for a fake during one agent run?",
+      "site": "pydantic",
+      "family": "ai",
+      "title": "Overriding Dependencies",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/core-concepts/dependencies"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/core-concepts/dependencies#overriding-dependencies"
+      ]
+    },
+    {
+      "q": "Where can I replace the model for every test in a pytest module?",
+      "site": "pydantic",
+      "family": "ai",
+      "title": "Overriding model via pytest fixtures",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/guides/testing"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/guides/testing#overriding-model-via-pytest-fixtures"
+      ]
+    },
+    {
+      "q": "Two MCP servers both expose a search tool. How can my agent tell them apart?",
+      "site": "pydantic",
+      "family": "ai",
+      "title": "Tool prefixes to avoid naming conflicts",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/mcp/client"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/mcp/client#tool-prefixes-to-avoid-naming-conflicts"
+      ]
+    },
+    {
+      "q": "How do I pause an agent so a person can approve a tool call?",
+      "site": "pydantic",
+      "family": "ai",
+      "title": "Human-in-the-Loop Tool Approval",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/tools-toolsets/deferred-tools"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/tools-toolsets/deferred-tools#human-in-the-loop-tool-approval",
+        "https://pydantic.dev/docs/ai/tools-toolsets/deferred-tools#human-in-the-loop-tool-approval-1",
+        "https://pydantic.dev/docs/ai/tools-toolsets/deferred-tools#human-in-the-loop-tool-approval-2"
+      ]
+    },
+    {
+      "q": "Can I display fields of a typed agent result as the model generates them?",
+      "site": "pydantic",
+      "family": "ai",
+      "title": "Streaming Structured Output",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/core-concepts/output"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/core-concepts/output#streaming-structured-output"
+      ]
+    },
+    {
+      "q": "How can I stop the other graph branches when a join has enough results?",
+      "site": "pydantic",
+      "family": "graph",
+      "title": "Canceling Sibling Tasks",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/graph/builder/joins"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/graph/builder/joins#canceling-sibling-tasks"
+      ]
+    },
+    {
+      "q": "Which route wins when a graph value matches two conditions?",
+      "site": "pydantic",
+      "family": "graph",
+      "title": "Branch Priority",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/graph/builder/decisions"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/graph/builder/decisions#branch-priority"
+      ]
+    },
+    {
+      "q": "What happens to a graph fan out when the input list is empty?",
+      "site": "pydantic",
+      "family": "graph",
+      "title": "Empty Iterables",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/graph/builder/parallel"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/graph/builder/parallel#empty-iterables"
+      ]
+    },
+    {
+      "q": "How can a graph step access the database connection supplied by the caller?",
+      "site": "pydantic",
+      "family": "graph",
+      "title": "Dependency Injection",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/graph/builder/steps"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/graph/builder/steps#dependency-injection"
+      ]
+    },
+    {
+      "q": "How can I visualize the edges of a graph I built in Python?",
+      "site": "pydantic",
+      "family": "graph",
+      "title": "Generate a Mermaid diagram",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/graph/builder"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/graph/builder#generate-a-mermaid-diagram"
+      ]
+    },
+    {
+      "q": "How do I keep stored checkpoints from growing indefinitely on long runs?",
+      "site": "pydantic",
+      "family": "harness",
+      "title": "Bounding snapshot growth",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/harness/step-persistence"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/harness/step-persistence#bounding-snapshot-growth"
+      ]
+    },
+    {
+      "q": "How can I keep the harness memories of different users separate?",
+      "site": "pydantic",
+      "family": "harness",
+      "title": "Namespaces",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/harness/memory"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/harness/memory#namespaces"
+      ]
+    },
+    {
+      "q": "Can the harness make a plan now and carry it out in a later run?",
+      "site": "pydantic",
+      "family": "harness",
+      "title": "Planning and executing in separate runs",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/harness/planning"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/harness/planning#planning-and-executing-in-separate-runs"
+      ]
+    },
+    {
+      "q": "How do I reuse the agent's Docker environment across turns?",
+      "site": "pydantic",
+      "family": "harness",
+      "title": "Continue in the same container",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/harness/docker-container"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/harness/docker-container#continue-in-the-same-container"
+      ]
+    },
+    {
+      "q": "How can I commit a conversation together with my application changes?",
+      "site": "pydantic",
+      "family": "harness",
+      "title": "Saving in your own transaction",
+      "relevant": [
+        "https://pydantic.dev/docs/ai/harness/conversation-store"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/ai/harness/conversation-store#saving-in-your-own-transaction"
+      ]
+    },
+    {
+      "q": "How can I read an environment variable whose name differs from the settings field?",
+      "site": "pydantic",
+      "family": "settings",
+      "title": "Environment variable names",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings#environment-variable-names"
+      ]
+    },
+    {
+      "q": "Can I make settings distinguish uppercase from lowercase environment keys?",
+      "site": "pydantic",
+      "family": "settings",
+      "title": "Case-sensitivity",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings#case-sensitivity"
+      ]
+    },
+    {
+      "q": "How do I read a comma separated list from the environment without decoding JSON?",
+      "site": "pydantic",
+      "family": "settings",
+      "title": "Disabling JSON parsing",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings#disabling-json-parsing"
+      ]
+    },
+    {
+      "q": "Can I override one nested setting while preserving the rest of its default object?",
+      "site": "pydantic",
+      "family": "settings",
+      "title": "Nested model default partial updates",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings#nested-model-default-partial-updates"
+      ]
+    },
+    {
+      "q": "Why does an invalid settings default raise even when no environment variable is set?",
+      "site": "pydantic",
+      "family": "settings",
+      "title": "Validation of default values",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/concepts/pydantic_settings#validation-of-default-values"
+      ]
+    },
+    {
+      "q": "How do I validate Python input directly against a compiled core schema?",
+      "site": "pydantic",
+      "family": "core",
+      "title": "SchemaValidator",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core#schemavalidator"
+      ]
+    },
+    {
+      "q": "How do I give a core validation error my own code and message template?",
+      "site": "pydantic",
+      "family": "core",
+      "title": "PydanticCustomError",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core#pydanticcustomerror"
+      ]
+    },
+    {
+      "q": "Which core URL type can represent a database DSN with multiple hosts?",
+      "site": "pydantic",
+      "family": "core",
+      "title": "MultiHostUrl",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core#multihosturl"
+      ]
+    },
+    {
+      "q": "How do I build a core schema for integers with a lower bound?",
+      "site": "pydantic",
+      "family": "core",
+      "title": "int_schema",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core_schema"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core_schema#int_schema"
+      ]
+    },
+    {
+      "q": "How can a core schema restrict input to a fixed set of literal values?",
+      "site": "pydantic",
+      "family": "core",
+      "title": "literal_schema",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core_schema"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic-core/pydantic_core_schema#literal_schema"
+      ]
+    },
+    {
+      "q": "How can I construct a model class when field names only become known at runtime?",
+      "site": "pydantic",
+      "family": "validation",
+      "title": "create_model",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic/base_model"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic/base_model#create_model"
+      ]
+    },
+    {
+      "q": "How do I validate a list of typed objects without declaring a wrapper model?",
+      "site": "pydantic",
+      "family": "validation",
+      "title": "TypeAdapter",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic/type_adapter"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/api/pydantic/type_adapter#typeadapter"
+      ]
+    },
+    {
+      "q": "How can I pass request specific data to a field validator?",
+      "site": "pydantic",
+      "family": "validation",
+      "title": "Validation context",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/concepts/validators"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/concepts/validators#validation-context"
+      ]
+    },
+    {
+      "q": "In what order do multiple before and after validators run on one field?",
+      "site": "pydantic",
+      "family": "validation",
+      "title": "Ordering of validators",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/concepts/validators"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/concepts/validators#ordering-of-validators"
+      ]
+    },
+    {
+      "q": "Where should I check that two fields agree once both have been parsed?",
+      "site": "pydantic",
+      "family": "validation",
+      "title": "Model validators",
+      "relevant": [
+        "https://pydantic.dev/docs/validation/latest/concepts/validators"
+      ],
+      "sections": [
+        "https://pydantic.dev/docs/validation/latest/concepts/validators#model-validators"
+      ]
+    }
+  ]
+}

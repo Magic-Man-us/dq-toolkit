@@ -75,6 +75,8 @@ Call `list_repos()` (or a broad `search_index` reading each hit's `repo`) when u
 
 ## Method
 
+For exact documentation identifiers, try `rerank=true` with `search_index` or `scan_index`. Keep the default for prose questions. Verify the section at the returned URL before citing it.
+
 1. If the right set/repo isn't obvious, discover it (`list_repos()`, or a broad `search_index`
    and read the `repo` of the hits) before narrowing; never invent a set name.
 2. For a symbol, prefer `explore_symbol(name, site?)`: one call returns the definition(s) with

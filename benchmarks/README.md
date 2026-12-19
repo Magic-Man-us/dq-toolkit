@@ -1,5 +1,7 @@
 # dq baseline benchmarks
 
+For current MCP measurements, see the [search goal and release checklist](search-goal.md). The results below describe the earlier baseline.
+
 Captured 2026-06-08T17:51:17Z: baseline after the dq query-surface work (full=, explore,
 get_many, refs-context, explore budget, pagination) landed on origin/main.
 

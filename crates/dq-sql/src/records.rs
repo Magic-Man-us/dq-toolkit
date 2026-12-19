@@ -40,16 +40,20 @@ impl Handle {
     }
 }
 
+pub(crate) fn db_path() -> std::path::PathBuf {
+    dq_engine::paths::data_dir().join("feedback.db")
+}
+
 pub fn open() -> Result<Connection> {
     if std::env::var("DQ_FEEDBACK").as_deref() == Ok("off") {
         return Err("local record storage disabled by DQ_FEEDBACK=off".into());
     }
-    let dir = dq_engine::paths::data_dir();
+    let path = db_path();
+    let dir = path.parent().ok_or("missing feedback directory")?;
     if !dir.is_absolute() {
         return Err("DQ requires an absolute data directory".into());
     }
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join("feedback.db");
+    std::fs::create_dir_all(dir)?;
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -367,54 +371,23 @@ pub fn recall(index: &Connection, db: &Connection, f: Filters) -> Result<Value> 
     Ok(json!({"results":results,"note":query::freshness_note(index,&repos)}))
 }
 
-/// Rerank a fixed prefix before slicing pages. Exact symbol matches keep their slots.
-#[allow(clippy::too_many_arguments)]
-pub fn search(
+pub(crate) const FEEDBACK_DEPTH: usize = 10;
+
+pub(crate) fn has_feedback(db: &Connection, task: &str) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM feedback WHERE task=?)",
+        [task],
+        |r| r.get(0),
+    )?)
+}
+
+pub(crate) fn apply_feedback(
     index: &Connection,
-    vector: Option<&[f32]>,
-    mode: query::SearchMode,
-    site: Option<&str>,
-    kind: Option<&str>,
-    category: Option<&str>,
-    task: Option<(&Connection, &str)>,
+    db: &Connection,
+    task: &str,
     query: &str,
-    output: query::Output,
-    limit: usize,
-    offset: usize,
-) -> Result<(Vec<SearchHit>, i64)> {
-    let search = |n, start| {
-        query::search_window(
-            index,
-            query,
-            vector,
-            mode,
-            site,
-            kind,
-            category,
-            query::Window {
-                limit: n,
-                offset: start,
-                output,
-            },
-        )
-    };
-    let limit = limit.clamp(1, 50);
-    let Some((db, task)) = task else {
-        return Ok(search(limit, offset)?);
-    };
-    if !slug(task) {
-        return Err("invalid task".into());
-    }
-    if offset >= 10
-        || !db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM feedback WHERE task=?)",
-            [task],
-            |r| r.get::<_, bool>(0),
-        )?
-    {
-        return Ok(search(limit, offset)?);
-    }
-    let (mut hits, total) = search((offset + limit).max(10), 0)?;
+    hits: &mut [SearchHit],
+) -> Result<()> {
     let mut stmt = db.prepare_cached(
         "SELECT usefulness,outcome,max(0, unixepoch()-updated)
         FROM feedback WHERE task=? AND id=? AND revision=? ORDER BY (author='human') DESC LIMIT 1",
@@ -422,7 +395,7 @@ pub fn search(
     let mut slots = Vec::new();
     let mut scored = Vec::new();
     let q = query.trim();
-    for (i, h) in hits.iter().take(10).enumerate() {
+    for (i, h) in hits.iter().take(FEEDBACK_DEPTH).enumerate() {
         let name = h
             .signature
             .split('(')
@@ -461,5 +434,5 @@ pub fn search(
     for (slot, (_, hit)) in slots.into_iter().zip(scored) {
         hits[slot] = hit;
     }
-    Ok((hits.into_iter().skip(offset).take(limit).collect(), total))
+    Ok(())
 }

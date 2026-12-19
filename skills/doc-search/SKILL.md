@@ -54,6 +54,8 @@ Scope with `site` (a doc set) or `kind="doc"`.
 
 ## Discipline
 
+For exact documentation identifiers, try `rerank=true` with `search_index` or `scan_index`. Keep the default for prose questions. Verify the section at the returned URL before citing it.
+
 - Never guess a third-party API/config/behavior, and never WebFetch when dq has the set - dq returns the exact, cited text. If dq genuinely lacks it, say so (then the web is a fair fallback).
 - Don't hard-code the installed set list; `mcp__plugin_dq-toolkit_dq__list_sources(kind="doc")` (or `list_repos`) is the source of truth.
 

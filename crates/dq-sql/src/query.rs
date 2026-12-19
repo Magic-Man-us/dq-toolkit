@@ -521,12 +521,15 @@ pub fn search_with(
 ) -> rusqlite::Result<(Vec<SearchHit>, i64)> {
     search_window(
         conn,
-        query,
-        query_vec,
-        mode,
-        site,
-        kind,
-        category,
+        Retrieval {
+            hierarchical: false,
+            query,
+            query_vec,
+            mode,
+            site,
+            kind,
+            category,
+        },
         Window {
             limit: limit.clamp(1, 50),
             offset,
@@ -535,18 +538,27 @@ pub fn search_with(
     )
 }
 
-// Task ranking may need up to nine earlier hits to rerank the prefix in one pool.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn search_window(
+mod hierarchy;
+mod ranked;
+pub(crate) use ranked::Retrieval;
+
+fn search_window(
     conn: &Connection,
-    query: &str,
-    query_vec: Option<&[f32]>,
-    mode: SearchMode,
-    site: Option<&str>,
-    kind: Option<&str>,
-    category: Option<&str>,
+    request: Retrieval<'_>,
     window: Window,
 ) -> rusqlite::Result<(Vec<SearchHit>, i64)> {
+    if request.hierarchical {
+        return hierarchy::search(conn, request, window);
+    }
+    let Retrieval {
+        query,
+        query_vec,
+        mode,
+        site,
+        kind,
+        category,
+        ..
+    } = request;
     let qv = match query_vec {
         Some(v) if wants_vectors(mode, kind) && !query.trim().is_empty() => v,
         _ => return lexical_window(conn, query, site, kind, category, window),
@@ -1396,18 +1408,24 @@ mod tests {
         )
         .unwrap();
         for mode in [SearchMode::Vector, SearchMode::Hybrid] {
-            let (hits, total) = crate::records::search(
-                &index,
-                Some(&axis(0)),
+            let (hits, total) = Retrieval {
+                hierarchical: false,
+                query: "sample",
+                query_vec: Some(&axis(0)),
                 mode,
-                None,
-                None,
-                None,
+                site: None,
+                kind: None,
+                category: None,
+            }
+            .ranked(
+                &index,
+                Window {
+                    limit: 50,
+                    offset: 9,
+                    output: Output::Preview,
+                },
+                false,
                 Some((&db, "design")),
-                "sample",
-                Output::Preview,
-                50,
-                9,
             )
             .unwrap();
             assert!(total >= 59);

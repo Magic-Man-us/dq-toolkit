@@ -4,6 +4,20 @@ Local-first **documentation and code search** for Claude Code. Ask *"signature o
 
 ## Install
 
+### Standalone CLI and MCP server
+
+The release candidate bundles the four native commands and a documentation snapshot. Install the exact prerelease on a supported Linux or macOS host with Python 3.10 or newer.
+
+```bash
+uv tool install dq-toolkit==0.2.0rc1
+dq-sql rebuild
+dq-sql search model_validate --site pydantic --json
+```
+
+Run the first rebuild from an empty directory. It replaces the documentation in the current DQ index. To keep a trial isolated, set `XDG_DATA_HOME` to a new directory before running any DQ commands. Configure a stdio MCP client to launch `dq-mcp`. The [wheel guide](python/README.md) covers the other commands.
+
+### Claude Code plugin
+
 One line (macOS/Linux; needs `claude`, `cargo`, `git` and a C/C++ compiler):
 
 ```bash
@@ -83,7 +97,8 @@ flowchart LR
     RB --> DB
 
     AGENT -->|"tool call"| MCP
-    MCP -->|"dq-sql … --json"| ENGINE
+    MCP -->|"resident search and scan"| ENGINE
+    MCP -->|"CLI for other tools"| ENGINE
     ENGINE -->|"SQL + FTS5"| DB
 
     style Code fill:#4a90d9,color:#fff
@@ -96,7 +111,7 @@ flowchart LR
 
 **Docs:** `dq-ingest` fetches and normalizes documentation into `data/*.jsonl`. [config/doc_sets.toml](config/doc_sets.toml) groups those files into named sets. `dq-sql rebuild` loads them into `code.db` as `kind='doc'` rows.
 
-**Query** — The MCP server runs `dq-sql` locally. Search and retrieval can save record locations. Only `annotate_records` writes ratings. A live `fetch_doc_page` request requires a URL already in the index. Ingest, refresh and the first model download also use the network.
+**Query** — The MCP server keeps the SQLite reader and local embedding model open for searches and scans. Other tools can call the local CLI. Search and retrieval can save record locations. Only `annotate_records` writes ratings. A live `fetch_doc_page` request requires a URL already in the index. Ingest, refresh and the first model download also use the network.
 
 ### Find several answers and cite the evidence
 
@@ -135,7 +150,7 @@ printf '%s\n' '{"alias":"field-check"}' | dq-sql recall-records
 
 | Binary | Role |
 |--------|------|
-| `dq-mcp` | The dq MCP server (stdio JSON-RPC) — the agent's query surface; shells to `dq-sql` |
+| `dq-mcp` | Local stdio MCP server with resident search and batch scans |
 | `dq-sql` | Engine + indexer for the SQLite store: `index`, `rebuild`, `search`, `get`, `def`, `refs`, `grep`, `ast`, `sources`, `schema`, `export`/`import` |
 | `dq-scan` | Syncs the GitHub clone cache: `dq-scan refresh [--full]` |
 | `dq-ingest` | Ingests docs (`url` / `git` / `local` / `pkg`) → JSONL, then `normalize` / `validate` / `quality` |
@@ -204,8 +219,17 @@ point at as untrusted. Recipe fields are validated at the parse boundary
 scheme-allowlisted and rejected if option-like, `docs_path` can't traverse, package names are
 charset-constrained, and every git/tool subprocess runs as an argv array with a `--`
 end-of-options marker. HTTP fetches are `http(s)`-only and blocked from loopback/internal
-addresses, on the initial URL and every redirect. The MCP server shells
-to `dq-sql` with bound SQL parameters, and indexed text reaches the agent as data.
+addresses, on the initial URL and every redirect. Search uses bound SQL parameters, and indexed text reaches the agent as data.
+
+## Search performance and ranking
+
+For repeated lookups, keep one MCP session open. Use `scan_index` for several checks with a shared response budget. To try experimental ranking for documentation identifiers, pass `rerank=true` to `search_index` or `scan_index`. The CLI equivalent is `dq-sql search ModelInstructions --site pydantic --rerank --json`.
+
+This option reorders documentation within the first 20 candidates using headings, URL anchors, nearby sections and links. It leaves code slots fixed. Keep the default for general questions. The experiment improved identifier lookups and lost one first-place answer on the Pydantic question set.
+
+To experiment with prose questions, set `hierarchical=true` on either tool or use `dq-sql search 'how do I override dependencies' --site pydantic --hierarchical --json`. This option searches documentation only. It scores sections using their parent page and fills sparse results with neighboring sections. The reported total covers the bounded candidate pool. Search was faster on the independent questions, but one fewer answer appeared in the first five.
+
+See the [search goal and release checklist](benchmarks/search-goal.md) for measurements, cache behavior and reproduction steps.
 
 ## Optional Decisions benchmark
 
@@ -222,7 +246,7 @@ python3 scripts/decisions_bench.py --bin target/release/dq-sql --data-home "$wor
 
 For a paid comparison, supply `OPENAI_API_KEY` through your secret manager and append `--send` to the Python command. Try `--limit 1` first. A full run makes up to 18 API requests. Each request includes one public benchmark question, a product name and up to five headings and excerpts from hash-checked public fixtures. Labels and local paths stay on the machine.
 
-Compare first-hit accuracy, mean reciprocal rank at five and median and p95 latency. Reranking the same five passages cannot increase top-five recall. A failed or refused judgment keeps the original order and marks the run incomplete. A local baseline alone cannot establish an improvement. These questions cover Claude Code and Strands. Assess other collections separately.
+The JSON report includes aggregate token counts when available and a response count for each reported field. Compare first-hit accuracy, mean reciprocal rank at five and median and p95 latency. Reranking the same five passages cannot increase top-five recall. A failed or refused judgment keeps the original order and marks the run incomplete. A local baseline alone cannot establish an improvement. These questions cover Claude Code and Strands. Assess other collections separately.
 
 ## Development
 

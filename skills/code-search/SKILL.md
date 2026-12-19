@@ -37,10 +37,18 @@ For a single "where is X / who calls X", the key calls:
 - Trace a symbol in one call (definition(s) + body + references): `mcp__plugin_dq-toolkit_dq__explore_symbol(name, site?, max_refs?, context?)` - prefer this over chaining `goto_definition` -> `get_record` -> `find_references`; references are capped at `max_refs` (default 50), full count in `total_references`
 - Go to definition: `mcp__plugin_dq-toolkit_dq__goto_definition(name)`
 - Find references / callers: `mcp__plugin_dq-toolkit_dq__find_references(name, site?, context?)` - `context=True` carries each call site's source line in `text`
-- Full-text over symbols/docs: `mcp__plugin_dq-toolkit_dq__search_index(query, kind="code", site?, limit?, full?, offset?)` - `full=True` inlines each truncated hit's `body`; `offset` pages deeper and `total` reports the full match count
+- Full-text over symbols/docs: `mcp__plugin_dq-toolkit_dq__search_index(query, kind="code", site?, limit?, full?, offset?)` - `full=True` inlines each truncated hit's `body`; `offset` pages deeper and `total` counts lexical matches and estimates vector or hybrid results
 - Regex, structural, and discovery tools: the full tool table is in [references/code-search.md#mcp-tools-agent-surface](references/code-search.md#mcp-tools-agent-surface)
 
-Every tool carries a `note` (and most wrap a `results` array - `search_index` also adds `total`;
+For several questions, use `scan_index(queries, task?, max_bytes?)`. Follow each zero-based
+`checks[].hit` into `results`. Retry omitted checks in a smaller batch. Read selected evidence with
+`resolve_records(ids, max_chars?)` and use `get_citations(ids, format?)` after confirming the revision.
+For prior work, use `recall_records(task?, tag?, alias?)` with at least one filter and recheck the source.
+Only when asked to save feedback, call `annotate_records(task, records)` after reviewing evidence.
+Use the observed ID and revision, a usefulness score from 1 to 5 and an outcome. Keep labels free of
+sensitive data. Only pass a task to search when you want its saved ratings to influence the order.
+
+Search results can include a `note` (and most wrap a `results` array - `search_index` also adds `total`;
 `explore_symbol` returns `{definitions, references, total_references, note}` instead). Relay `note` to
 the user when present - it signals a stale source (e.g. "dq index may be stale - foo (47d ago);
 refresh with `dq-scan refresh && dq-sql index`").

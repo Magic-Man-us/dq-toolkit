@@ -30,3 +30,7 @@ __pycache__/
 **/.agentforge/sessions/
 **/.agentforge/diagnostics/
 **/.agentforge/cache/
+
+# User-local record locators and annotations
+feedback.db
+feedback.db-*

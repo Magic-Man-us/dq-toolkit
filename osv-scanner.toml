@@ -1,14 +1,2 @@
-# OSV-Scanner reads this from the directory of the scanned lockfile (Cargo.lock).
-# Each entry ignores one advisory until its date, so the weekly scan raises it
-# again for a fresh decision. Only informational "unmaintained" notices belong
-# here: never a vulnerability.
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2024-0436"
-ignoreUntil = 2027-06-14
-reason = "paste is unmaintained (informational, no vulnerability, no patched version). It is a required dependency of tokenizers 0.21, which model2vec-rs 0.6.1 pins for doc-vector embedding. Drop this entry once model2vec-rs moves to a tokenizers release without paste."
-
-[[IgnoredVulns]]
-id = "RUSTSEC-2025-0119"
-ignoreUntil = 2027-06-14
-reason = "number_prefix is unmaintained (informational, no vulnerability, no patched version). It comes in through indicatif, used by hf-hub and the tokenizers progress bar under model2vec-rs. Drop this entry once indicatif replaces it."
+# The embedding runtime no longer needs advisory exceptions.
+IgnoredVulns = []

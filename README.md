@@ -96,7 +96,40 @@ flowchart LR
 
 **Docs:** `dq-ingest` fetches and normalizes documentation into `data/*.jsonl`. [config/doc_sets.toml](config/doc_sets.toml) groups those files into named sets. `dq-sql rebuild` loads them into `code.db` as `kind='doc'` rows.
 
-**Query:** the agent calls the dq MCP tools (`search_index`, `get_record`, `goto_definition`, `find_references`, `explore_symbol`, `grep_source`, `ast_query`, …); each maps to a `dq-sql` subcommand and returns its JSON. Everything is read-only except `fetch_doc_page`, which live-fetches a doc page — but only a url already present in the index. Search is offline; only ingest/refresh, `fetch_doc_page`, and the one-time embedding-model download (first `rebuild`/`embed`) touch the network.
+**Query** — The MCP server runs `dq-sql` locally. Search and retrieval can save record locations. Only `annotate_records` writes ratings. A live `fetch_doc_page` request requires a URL already in the index. Ingest, refresh and the first model download also use the network.
+
+### Find several answers and cite the evidence
+
+Use `scan_index` to get the top match for each question. Its `checks` follow input order. Each `hit` is a zero-based index into the shared `results` array. A `miss` means no match. For `omitted`, narrow the batch or increase `max_bytes`. Previews are optional.
+
+| MCP tool | Example arguments |
+|---|---|
+| `scan_index` | `{"queries":["model_validate","field_validator"],"kind":"doc","max_bytes":4096}` |
+| `resolve_records` | `{"ids":["<id>"],"max_chars":1500}` |
+| `get_citations` | `{"ids":["<id>"],"format":"markdown"}` |
+| `annotate_records` | `{"task":"validation","records":[{"id":"<id>","revision":"<revision>","alias":"field-check","tags":["pydantic"],"usefulness":4,"outcome":"supporting"}]}` |
+| `recall_records` | `{"task":"validation","tag":"pydantic"}` |
+
+Copy `id` and `revision` from the result. Resolve only the evidence you need. Check that the revision still matches before citing it. Missing or ambiguous records require a new search. Citations describe the indexed version. Use `format="json"` for structured locations without Markdown.
+
+Scans accept 1–16 queries and a 1,024–16,384 byte JSON budget. The default is 4,096 bytes. Lexical search is the default for scans. Hybrid and vector scans use a local or cached model and report the actual mode if they fall back to lexical. Resolution returns up to 4,000 characters per record by default. Citation, resolution and annotation batches accept up to 16 records.
+
+**Feedback is optional.** After checking a result, rate it from 1 to 5 and choose `verified`, `supporting`, `unhelpful` or `obsolete`. Reserve `verified` for evidence you tested. Task names, aliases and up to eight tags use lowercase letters, digits, underscores and hyphens, starting with a letter or digit, up to 64 characters. An alias is unique per task and author. Resubmitting a record replaces that author's rating and labels for the task.
+
+Supply the same `task` to `search_index` or `scan_index` for a small ranking adjustment within the first ten candidates. Omit it for baseline ranking. Old revisions lose their influence. Recall by task, tag or alias and check for `changed` before reusing evidence.
+
+For a single search, `full=true` returns the bodies of truncated matches in one engine call. The CLI equivalent is `dq-sql search model_validate --json --full --max-chars 4000`. If the combined response exceeds the MCP engine limit of 8,000,000 bytes, reduce `limit` or `max_chars`.
+
+The CLI accepts the same JSON on stdin with hyphenated command names. For a human rating use `dq-sql annotate-records --human`. This is an attribution label. It does not verify identity.
+
+```bash
+printf '%s\n' '{"queries":["model_validate","field_validator"]}' | dq-sql scan-index
+dq-sql search model_validate --task validation --json
+printf '%s\n' '{"alias":"field-check"}' | dq-sql recall-records
+```
+
+**Local storage** — JSON search, get and scan save locators in `$XDG_DATA_HOME/dq/feedback.db` (default `~/.local/share/dq/feedback.db`). It can contain private paths, URLs and labels. Keep it out of shared folders and use non-sensitive labels. Anyone using the same DQ data directory can access this history. Set `DQ_FEEDBACK=off` to disable storage and the five tools. Ordinary search and get still work by URL. To clear the history, close DQ and remove the feedback database and its SQLite side files. A new search registers the locations again.
+
 
 ### The binaries
 
@@ -109,7 +142,7 @@ flowchart LR
 
 ## Standalone CLI (without the plugin)
 
-Build from source (needs a recent stable Rust toolchain):
+Build from source (requires Rust 1.92 or newer):
 
 ```bash
 git clone https://github.com/Magic-Man-us/dq-toolkit.git && cd dq-toolkit
@@ -137,7 +170,7 @@ dq-sql sources --kind doc   # list installed doc sets
 
 Search uses FTS5 with porter stemming (so "validators" matches "validate"), ranks title/signature matches above body mentions, and falls back from strict AND to OR when a multi-word query would otherwise return nothing.
 
-Doc records also carry a semantic vector, stored in [sqlite-vec](https://github.com/asg017/sqlite-vec) and made by a static [model2vec](https://github.com/MinishLab/model2vec-rs) model (default `minishlab/potion-base-8M`, override with `$DQ_EMBED_MODEL`). By default `search` runs **hybrid**: the BM25 candidates and the nearest doc vectors are fused by reciprocal rank, so a question phrased differently from the page still finds it: "persist agent state to disk" reaches strands' session-management and state pages, which BM25 alone does not return. `--mode lexical` is BM25 only, which is right for exact identifiers, and `--mode vector` is vectors only. Code symbols are always matched lexically. Every mode falls back to lexical when no vectors are stored or the model can't load, and `--json` output reports the `mode` that actually ran. `$DQ_SEARCH_MODE` sets the default mode.
+Doc records also carry a semantic vector, stored in [sqlite-vec](https://github.com/asg017/sqlite-vec) and made by a static Model2Vec model loaded through [Kitoken and SafeTensors](crates/dq-sql/src/embedding.rs) (default `minishlab/potion-base-8M`, override with `$DQ_EMBED_MODEL`). By default `search` runs **hybrid**: the BM25 candidates and the nearest doc vectors are fused by reciprocal rank, so a question phrased differently from the page still finds it: "persist agent state to disk" reaches strands' session-management and state pages, which BM25 alone does not return. `--mode lexical` is BM25 only, which is right for exact identifiers, and `--mode vector` is vectors only. Code symbols are always matched lexically. Every mode falls back to lexical when no vectors are stored or the model can't load, and `--json` output reports the `mode` that actually ran. `$DQ_SEARCH_MODE` sets the default mode.
 
 `rebuild` embeds the doc records after loading them, and `dq-sql embed` does it on its own. The first run downloads the model (about 30 MB) into the Hugging Face cache. Vectors are cached by model and text, so a rebuild only re-embeds pages whose text changed.
 
@@ -171,8 +204,25 @@ point at as untrusted. Recipe fields are validated at the parse boundary
 scheme-allowlisted and rejected if option-like, `docs_path` can't traverse, package names are
 charset-constrained, and every git/tool subprocess runs as an argv array with a `--`
 end-of-options marker. HTTP fetches are `http(s)`-only and blocked from loopback/internal
-addresses, on the initial URL and every redirect. The query path is read-only: the MCP shells
+addresses, on the initial URL and every redirect. The MCP server shells
 to `dq-sql` with bound SQL parameters, and indexed text reaches the agent as data.
+
+## Optional Decisions benchmark
+
+Compare local hybrid search with [Decisions](https://developers.openai.com/api/docs/guides/decisions) on the [18 labeled questions](eval/search_eval.json). This experiment runs separately from the MCP tools. It never changes saved feedback or production rankings.
+
+Build with `cargo build --workspace --release --locked` and run from the repository root. Use a temporary, docs-only index. The first rebuild may download the embedding model.
+
+```bash
+work=$(mktemp -d /tmp/dq-eval.XXXXXXXX)
+XDG_DATA_HOME="$work/data" XDG_CACHE_HOME="$work/cache" \
+  target/release/dq-sql rebuild --docs-root "$PWD"
+python3 scripts/decisions_bench.py --bin target/release/dq-sql --data-home "$work/data"
+```
+
+For a paid comparison, supply `OPENAI_API_KEY` through your secret manager and append `--send` to the Python command. Try `--limit 1` first. A full run makes up to 18 API requests. Each request includes one public benchmark question, a product name and up to five headings and excerpts from hash-checked public fixtures. Labels and local paths stay on the machine.
+
+Compare first-hit accuracy, mean reciprocal rank at five and median and p95 latency. Reranking the same five passages cannot increase top-five recall. A failed or refused judgment keeps the original order and marks the run incomplete. A local baseline alone cannot establish an improvement. These questions cover Claude Code and Strands. Assess other collections separately.
 
 ## Development
 

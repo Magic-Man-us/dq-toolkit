@@ -3,8 +3,9 @@
 //! truth and this server is just the typed MCP surface over it.
 
 use serde_json::Value;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 
 /// Refuse to parse stdout past this size rather than buffering a runaway result
 /// set (e.g. an unbounded grep/refs/ast) and doubling it as a JSON tree.
@@ -77,12 +78,49 @@ pub fn run(op: &str, args: &[String]) -> Result<(Value, Option<String>), EngineE
         .arg("--json")
         .args(args)
         .output()
-        .map_err(|e| EngineError(format!("dq-sql not found ({bin}): {e} — build it with `make plugin`")))?;
+        .map_err(|e| {
+            EngineError(format!(
+                "dq-sql not found ({bin}): {e} — build it with `make plugin`"
+            ))
+        })?;
 
+    decode_output(op, output)
+}
+
+/// Structured arguments stay off the command line. The engine validates its
+/// request contract and includes any freshness note in its response budget.
+pub fn run_json(op: &str, args: &Value) -> Result<Value, EngineError> {
+    if !args.is_object() {
+        return Err(EngineError("expected an arguments object".into()));
+    }
+    let input = serde_json::to_vec(args).map_err(|e| EngineError(e.to_string()))?;
+    if input.len() > 128 * 1024 {
+        return Err(EngineError("request exceeds 128 KiB".into()));
+    }
+    let mut child = Command::new(dq_sql_bin())
+        .args([op, "--json"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| EngineError(format!("cannot start dq-sql {op}: {e}")))?;
+    let sent = child.stdin.take().expect("piped stdin").write_all(&input);
+    let output = child
+        .wait_with_output()
+        .map_err(|e| EngineError(format!("dq-sql {op}: {e}")))?;
+    let (value, _) = decode_output(op, output)?;
+    sent.map_err(|e| EngineError(format!("dq-sql {op} input: {e}")))?;
+    Ok(value)
+}
+
+fn decode_output(op: &str, output: Output) -> Result<(Value, Option<String>), EngineError> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let code = output.status.code().unwrap_or(-1);
-        return Err(EngineError(format!("dq-sql {op} failed ({code}): {}", stderr.trim())));
+        return Err(EngineError(format!(
+            "dq-sql {op} failed ({code}): {}",
+            stderr.trim()
+        )));
     }
     if output.stdout.len() > MAX_OUTPUT_BYTES {
         return Err(EngineError(format!(
@@ -96,8 +134,11 @@ pub fn run(op: &str, args: &[String]) -> Result<(Value, Option<String>), EngineE
     let value: Value = if text.is_empty() {
         serde_json::json!({ "results": [] })
     } else {
-        serde_json::from_str(text)
-            .map_err(|e| EngineError(format!("dq-sql {op}: output did not match expected schema: {e}")))?
+        serde_json::from_str(text).map_err(|e| {
+            EngineError(format!(
+                "dq-sql {op}: output did not match expected schema: {e}"
+            ))
+        })?
     };
     let note = note_from_stderr(&String::from_utf8_lossy(&output.stderr));
     Ok((value, note))
@@ -108,7 +149,10 @@ pub fn run(op: &str, args: &[String]) -> Result<(Value, Option<String>), EngineE
 pub fn run_with_note(op: &str, args: &[String]) -> Result<Value, EngineError> {
     let (mut value, note) = run(op, args)?;
     if let Value::Object(map) = &mut value {
-        map.insert("note".to_string(), note.map(Value::String).unwrap_or(Value::Null));
+        map.insert(
+            "note".to_string(),
+            note.map(Value::String).unwrap_or(Value::Null),
+        );
     }
     Ok(value)
 }

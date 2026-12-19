@@ -24,6 +24,10 @@ enum Record {
         anchor: Option<String>,
         heading_level: i64,
         url: String,
+        kind: Option<String>,
+        category: Option<String>,
+        line: Option<i64>,
+        end_line: Option<i64>,
     },
     Def {
         name: String,
@@ -76,7 +80,7 @@ pub fn export(conn: &Connection, mut writer: impl Write) -> Result<usize, DynErr
         }
     }
     {
-        let mut s = conn.prepare("SELECT repo, path, lang, signature, body, anchor, heading_level, url FROM symbols ORDER BY repo, path, id")?;
+        let mut s = conn.prepare("SELECT repo, path, lang, signature, body, anchor, heading_level, url, kind, category, line, end_line FROM symbols ORDER BY repo, path, id")?;
         let rows = s.query_map([], |r| {
             Ok(Record::Symbol {
                 repo: r.get(0)?,
@@ -87,6 +91,10 @@ pub fn export(conn: &Connection, mut writer: impl Write) -> Result<usize, DynErr
                 anchor: r.get(5)?,
                 heading_level: r.get(6)?,
                 url: r.get(7)?,
+                kind: r.get(8)?,
+                category: r.get(9)?,
+                line: r.get(10)?,
+                end_line: r.get(11)?,
             })
         })?;
         for rec in rows {
@@ -168,10 +176,19 @@ pub fn import(conn: &mut Connection, reader: impl BufRead) -> Result<ImportStats
                 anchor,
                 heading_level,
                 url,
+                kind,
+                category,
+                line,
+                end_line,
             } => {
+                // Older exports use the document language marker without a kind field.
+                let kind = kind
+                    .as_deref()
+                    .unwrap_or(if lang == "doc" { "doc" } else { "code" });
                 tx.execute(
-                    "INSERT INTO symbols(repo,path,lang,signature,body,anchor,heading_level,url) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-                    params![repo, path, lang, signature, body, anchor, heading_level, url])?;
+                    "INSERT INTO symbols(repo,path,lang,signature,body,anchor,heading_level,url,kind,category,line,end_line)
+                    VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                    params![repo,path,lang,signature,body,anchor,heading_level,url,kind,category,line,end_line])?;
                 stats.symbols += 1;
             }
             Record::Def {
@@ -224,6 +241,30 @@ mod tests {
         )
         .unwrap();
         c
+    }
+
+    #[test]
+    fn export_preserves_doc_identity_and_code_locations() {
+        let a = seeded();
+        a.execute_batch(
+            "UPDATE symbols SET line=1,end_line=1;
+            INSERT INTO symbols(repo,path,lang,signature,body,url,kind,category)
+            VALUES('guide','p','doc','Intro','body','https://example.org/p','doc','api');",
+        )
+        .unwrap();
+        let mut data = Vec::new();
+        export(&a, &mut data).unwrap();
+        let mut b = Connection::open_in_memory().unwrap();
+        crate::db::migrate(&b).unwrap();
+        import(&mut b, data.as_slice()).unwrap();
+        let read = |db: &Connection| {
+            crate::query::get(db, "https://example.org/p").unwrap()[0]
+                .handle
+                .id
+                .clone()
+        };
+        assert_eq!(read(&a), read(&b));
+        assert_eq!(b.query_row("SELECT count(*) FROM symbols WHERE (kind='doc' AND category='api') OR (kind='code' AND line=1 AND end_line=1)",[],|r|r.get::<_,i64>(0)).unwrap(),2);
     }
 
     #[test]

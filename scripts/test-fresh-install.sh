@@ -28,7 +28,8 @@ mkdir -p "$T/plugin" "$T/data/bin" "$T/home" "$T/project"
 git -C "$REPO" ls-files -z --cached --others --exclude-standard | (cd "$REPO" && xargs -0 tar -cf -) | tar -xf - -C "$T/plugin"
 export HOME="$T/home" XDG_CACHE_HOME="$T/home/.cache" XDG_DATA_HOME="$T/home/.local/share"
 export CLAUDE_PLUGIN_ROOT="$T/plugin" CLAUDE_PLUGIN_DATA="$T/data" CLAUDE_PROJECT_DIR="$T/project"
-unset DQ_DOCS_ROOT DQ_SEARCH_MODE DQ_EMBED_MODEL
+# The minimal MCP environment below also uses the disposable HOME for its model cache.
+unset DQ_DOCS_ROOT DQ_SEARCH_MODE DQ_EMBED_MODEL HF_HOME DQ_FEEDBACK
 S="$T/plugin/scripts"
 
 # Install prebuilt binaries with the fingerprint ensure-binaries.sh expects, so it takes its

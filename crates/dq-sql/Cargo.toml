@@ -12,8 +12,12 @@ path = "src/bin/dq-sql.rs"
 [dependencies]
 dq-engine = { workspace = true }
 dq-scan = { path = "../dq-scan" }
+ring = "0.17"
 rusqlite = { version = "0.41", features = ["bundled"] }
 sqlite-vec = "0.1.9"
-model2vec-rs = "0.6.1"
+kitoken = { version = "0.11.1", default-features = false, features = ["std","convert-tokenizers","normalization","regex-unicode","regex-perf"] }
+safetensors = "0.5"
+half = "2"
+hf-hub = { version = "0.5", default-features = false, features = ["ureq"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

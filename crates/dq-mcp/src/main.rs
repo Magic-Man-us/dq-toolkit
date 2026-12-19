@@ -1,10 +1,9 @@
 //! dq MCP server — a stdio JSON-RPC surface over the `dq-sql` engine.
 //!
 //! Reads newline-delimited JSON-RPC messages on stdin, dispatches `initialize` /
-//! `tools/list` / `tools/call` (+ `ping`), and writes responses on stdout. The 12
-//! query tools each shell to `dq-sql` (all read-only except `fetch_doc_page`, which makes a
-//! guarded outbound request to an already-indexed doc url); see [`tools`]. No HTTP
-//! client, no async runtime — `serde_json` is the only dependency.
+//! `tools/list` / `tools/call` (+ `ping`), and writes responses on stdout.
+//! The tools invoke `dq-sql` for local retrieval, citation and feedback.
+//! Only `fetch_doc_page` requests content from an indexed public URL.
 
 mod dq;
 mod tools;
@@ -16,7 +15,10 @@ use std::io::{self, BufRead, Write};
 /// MCP protocol version we default to when the client doesn't pin one.
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
-const INSTRUCTIONS: &str = "dq is a local code+docs index. `search_index` fuses BM25 full-text with \
+const INSTRUCTIONS: &str = "dq is a local code+docs index. Use `scan_index` for several queries, \
+`resolve_records` for selected IDs and `get_citations` for sources. After reviewing evidence, \
+`annotate_records` saves local ratings and labels. `recall_records` finds them again. \
+`search_index` fuses BM25 full-text with \
 semantic vectors over docs (mode='lexical' for exact names; kind='code'|'doc' to scope, site=<repo/set> to filter); `get_record` fetches a \
 record's full body by url; `fetch_doc_page` re-fetches a doc record's live page (only a url already in \
 the index, for a truncated or stale stored body); `goto_definition`/`find_references` are go-to-definition and \
@@ -158,7 +160,7 @@ mod tests {
     #[test]
     fn tools_list_returns_the_full_set() {
         let resp = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
-        assert_eq!(resp["result"]["tools"].as_array().unwrap().len(), 12);
+        assert_eq!(resp["result"]["tools"].as_array().unwrap().len(), 17);
     }
 
     #[test]

@@ -1,8 +1,10 @@
 pub mod db;
 pub mod docs;
+mod embedding;
 pub mod index;
 pub mod io;
 pub mod query;
+pub mod records;
 pub mod vectors;
 
 use std::path::PathBuf;

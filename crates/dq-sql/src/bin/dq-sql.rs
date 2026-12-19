@@ -1,4 +1,8 @@
+#[path = "dq-sql/feedback.rs"]
+mod feedback;
+use dq_sql::records;
 use dq_sql::{cache_root, db, db_path, index, query, vectors};
+use feedback::checked;
 use std::path::PathBuf;
 
 fn main() {
@@ -18,6 +22,8 @@ fn main() {
         "embed" => cmd_embed(),
         "def" => cmd_def(&args[1..], json),
         "refs" => cmd_refs(&args[1..], json),
+        op @ ("get-citations" | "resolve-records" | "annotate-records" | "recall-records"
+        | "scan-index") => checked(feedback::run(op, &args[1..])),
         "search" => cmd_search(&args[1..], json),
         "get" => cmd_get(&args[1..], json),
         "fetch" => cmd_fetch(&args[1..], json),
@@ -171,8 +177,8 @@ fn query_vector(
     if !query::wants_vectors(mode, kind) || !vectors::has_vectors(conn, site) {
         return None;
     }
-    match vectors::Embedder::load() {
-        Ok(emb) => Some(emb.encode_query(query_str)),
+    match vectors::Embedder::cached().and_then(|emb| emb.encode_query(query_str)) {
+        Ok(v) => Some(v),
         Err(e) => {
             eprintln!("dq-sql search: {e}; using lexical");
             None
@@ -338,6 +344,29 @@ fn cmd_search(args: &[String], json: bool) {
         );
         std::process::exit(1);
     }
+    let opts = &args[..args.iter().position(|a| a == "--").unwrap_or(args.len())];
+    let full = opts.iter().any(|a| a == "--full");
+    let cap = opts.iter().any(|a| a == "--max-chars");
+    if (full && !json) || (cap && !full) {
+        eprintln!("dq-sql: use --json --full [--max-chars N]");
+        std::process::exit(1);
+    }
+    let output = if full {
+        let max_chars = if cap {
+            flag(opts, "--max-chars")
+                .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
+                .map(usize::from)
+                .unwrap_or_else(|| {
+                    eprintln!("dq-sql: --max-chars requires a positive integer");
+                    std::process::exit(1)
+                })
+        } else {
+            usize::MAX
+        };
+        query::Output::Full { max_chars }
+    } else {
+        query::Output::Preview
+    };
     let limit = flag(args, "-k")
         .or_else(|| flag(args, "--limit"))
         .and_then(|s| s.parse().ok())
@@ -354,29 +383,33 @@ fn cmd_search(args: &[String], json: bool) {
     } else {
         query::SearchMode::Lexical
     };
-    let (hits, total) = query_or_exit(
-        query::search_with(
-            &conn,
-            &query_str,
-            qv.as_deref(),
-            used,
-            site,
-            kind,
-            flag(args, "--category"),
-            limit,
-            offset,
-        ),
-        "search",
-    );
-    let json_rows: Vec<serde_json::Value> = hits.iter().map(|h| serde_json::json!({
-        "repo": h.repo, "path": h.path, "lang": h.lang, "signature": h.signature, "url": h.url,
-        "snippet": h.snippet, "truncated": h.truncated, "retrieve": h.retrieve,
-    })).collect();
+    let task = flag(args, "--task");
+    let db = task.map(|_| checked(records::open()));
+    let snapshot = query_or_exit(conn.unchecked_transaction(), "search snapshot");
+    let (hits, total) = checked(records::search(
+        &snapshot,
+        qv.as_deref(),
+        used,
+        site,
+        kind,
+        flag(args, "--category"),
+        db.as_ref().zip(task),
+        &query_str,
+        output,
+        limit,
+        offset,
+    ));
+    drop(snapshot);
     if json {
+        feedback::remember(
+            db.as_ref(),
+            hits.iter()
+                .map(|h| (&h.handle, h.repo.as_str(), h.url.as_str())),
+        );
         println!(
             "{}",
             serde_json::to_string(
-                &serde_json::json!({"results": json_rows, "total": total, "mode": used.as_str()})
+                &serde_json::json!({"results": hits, "total": total, "mode": used.as_str()})
             )
             .unwrap_or_default()
         );
@@ -416,15 +449,14 @@ fn cmd_get(args: &[String], json: bool) {
     }
     let conn = open_db();
     let recs = query_or_exit(query::get(&conn, &url), "get");
-    let json_rows: Vec<serde_json::Value> = recs
-        .iter()
-        .map(|r| {
-            serde_json::json!({
-                "repo": r.repo, "path": r.path, "lang": r.lang,
-                "signature": r.signature, "url": r.url, "body": r.body,
-            })
-        })
-        .collect();
+    if json {
+        feedback::remember(
+            None,
+            recs.iter()
+                .map(|h| (&h.handle, h.repo.as_str(), h.url.as_str())),
+        );
+    }
+    let json_rows: Vec<_> = recs.iter().map(|r| serde_json::json!(r)).collect();
     let table_rows: Vec<Vec<String>> = recs
         .iter()
         .map(|r| vec![r.repo.clone(), r.path.clone(), r.body.clone()])
@@ -485,8 +517,10 @@ fn positional_args(args: &[String]) -> Vec<&str> {
         "--category",
         "--offset",
         "--mode",
+        "--task",
+        "--max-chars",
     ];
-    const BOOL_FLAGS: &[&str] = &["--json", "--context"];
+    const BOOL_FLAGS: &[&str] = &["--json", "--context", "--full"];
     let mut out = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -744,8 +778,11 @@ fn usage() {
     eprintln!(
         "  dq-sql embed                   Embed doc records into vectors (rebuild does this too)"
     );
-    eprintln!("  dq-sql search <q> [--site r] [--kind code|doc] [--category c] [--mode lexical|hybrid|vector] [-k n] [--offset n] [--json]");
+    eprintln!("  dq-sql search <q> [--task slug] [--site r] [--kind code|doc] [--category c] [--mode lexical|hybrid|vector] [-k n] [--offset n] [--json]");
+    eprintln!("                                 With --json, use --full [--max-chars n] for truncated matches");
     eprintln!("                                 Default mode: $DQ_SEARCH_MODE, else hybrid (lexical when no vectors)");
+    eprintln!("  dq-sql scan-index | resolve-records | get-citations | annotate-records [--human] | recall-records");
+    eprintln!("                                 Read a JSON request on stdin and emit JSON");
     eprintln!("  dq-sql get <url> [--json]      Fetch a record's full body by url");
     eprintln!("  dq-sql fetch <url> [--json]    Live-fetch a doc page (only a url already indexed as a doc record)");
     eprintln!("  dq-sql def <name> [--json]");

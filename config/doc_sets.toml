@@ -608,3 +608,111 @@ site = "monty"
 base_url = "https://pydantic.dev/docs/monty"
 url_style = "clean"
 exclude = ["llms.txt", "llms-full.txt"]
+
+# Registry only. Run dq-ingest refresh --source pydantic-ai-blog before rebuilding.
+# The upstream index mixes multiple products. Filter discovered pages first,
+# then add the selected AI, Evals and Gateway articles by their Markdown URLs.
+[[sets]]
+name = "pydantic-ai-blog"
+display_name = "Pydantic AI blog"
+description = "Pydantic AI engineering articles, releases, case studies, Evals and AI Gateway"
+tags = ["python", "pydantic", "agents"]
+data_dir = "data"
+jsonl_files = ["pydantic-ai-blog.jsonl"]
+category_prefix = "docs/"
+
+[[sets.origin_rules]]
+prefix = "docs/"
+value = "docs"
+description = "Official Pydantic engineering articles"
+
+[[sets.ingest]]
+kind = "url"
+location = "https://pydantic.dev/articles/llms.txt"
+output = "pydantic-ai-blog.jsonl"
+site = "pydantic-ai-blog"
+base_url = "https://pydantic.dev/articles"
+url_style = "clean"
+exclude = ["://"]
+include = [
+    "https://pydantic.dev/articles/agentenv-pydantic-ai.md",
+    "https://pydantic.dev/articles/agents-are-the-new-services.md",
+    "https://pydantic.dev/articles/agents-week.md",
+    "https://pydantic.dev/articles/ai-gateway-starter-credit.md",
+    "https://pydantic.dev/articles/ai-spend-is-the-new-headcount.md",
+    "https://pydantic.dev/articles/applied-generative-ai-maturity-model.md",
+    "https://pydantic.dev/articles/azure-durable-task-pydantic-ai.md",
+    "https://pydantic.dev/articles/best-ai-agent-optimization-platforms-2026.md",
+    "https://pydantic.dev/articles/best-ai-platform-agents-kubernetes.md",
+    "https://pydantic.dev/articles/best-python-agent-harnesses.md",
+    "https://pydantic.dev/articles/best-python-ai-agent-frameworks.md",
+    "https://pydantic.dev/articles/braintrust-week.md",
+    "https://pydantic.dev/articles/building-agentic-application.md",
+    "https://pydantic.dev/articles/building-data-team-with-pydanticai.md",
+    "https://pydantic.dev/articles/code-mode-vs-sandboxes.md",
+    "https://pydantic.dev/articles/crusoe-pydantic-ai-model-provider.md",
+    "https://pydantic.dev/articles/domain-specific-agents-pax-claude-skills.md",
+    "https://pydantic.dev/articles/dynamic-workflows.md",
+    "https://pydantic.dev/articles/feature-flags-for-production-ai.md",
+    "https://pydantic.dev/articles/focus-on-evals-with-logfire.md",
+    "https://pydantic.dev/articles/full-stack-ai-agent-template-pydantic-ai.md",
+    "https://pydantic.dev/articles/gateway-merging-into-logfire.md",
+    "https://pydantic.dev/articles/harness-aws-lambda.md",
+    "https://pydantic.dev/articles/harness-exa.md",
+    "https://pydantic.dev/articles/harness-localstack.md",
+    "https://pydantic.dev/articles/harness-macroscope.md",
+    "https://pydantic.dev/articles/harness-modal.md",
+    "https://pydantic.dev/articles/harness-week.md",
+    "https://pydantic.dev/articles/hatchet-pydantic-ai.md",
+    "https://pydantic.dev/articles/hugging-face-inference-providers-in-pydantic-ai.md",
+    "https://pydantic.dev/articles/image-generation.md",
+    "https://pydantic.dev/articles/jev-evals.md",
+    "https://pydantic.dev/articles/jev-pydantic-ai-gateway.md",
+    "https://pydantic.dev/articles/jev-pydantic-ai-live-view.md",
+    "https://pydantic.dev/articles/linguistic-drift-at-the-frontier.md",
+    "https://pydantic.dev/articles/llm-as-a-judge.md",
+    "https://pydantic.dev/articles/llm-cost-tracking-latency-one-trace.md",
+    "https://pydantic.dev/articles/logfire-agents-llms-view.md",
+    "https://pydantic.dev/articles/logfire-ai-gateway.md",
+    "https://pydantic.dev/articles/logfire-annotations.md",
+    "https://pydantic.dev/articles/logfire-gateway-launch.md",
+    "https://pydantic.dev/articles/logfire-prompt-optimization.md",
+    "https://pydantic.dev/articles/mcp-launch.md",
+    "https://pydantic.dev/articles/online-evals-pydantic-logfire.md",
+    "https://pydantic.dev/articles/pax-harness-beta.md",
+    "https://pydantic.dev/articles/prompt-optimization-with-gepa.md",
+    "https://pydantic.dev/articles/pydantic-ai-capabilities.md",
+    "https://pydantic.dev/articles/pydantic-ai-dbos.md",
+    "https://pydantic.dev/articles/pydantic-ai-e2b-sandboxes.md",
+    "https://pydantic.dev/articles/pydantic-ai-gateway.md",
+    "https://pydantic.dev/articles/pydantic-ai-logfire-claude-code-skills.md",
+    "https://pydantic.dev/articles/pydantic-ai-ui-vercel-ai.md",
+    "https://pydantic.dev/articles/pydantic-ai-v1.md",
+    "https://pydantic.dev/articles/pydantic-ai-v2.md",
+    "https://pydantic.dev/articles/pydantic-ai-voice-agent.md",
+    "https://pydantic.dev/articles/pydantic-ai-vs-claude-agent-sdk.md",
+    "https://pydantic.dev/articles/pydantic-deep-agents.md",
+    "https://pydantic.dev/articles/pydantic-donates-fasta2a-to-datalayer.md",
+    "https://pydantic.dev/articles/pydantic-events.md",
+    "https://pydantic.dev/articles/pydantic-monty.md",
+    "https://pydantic.dev/articles/pydantic-rebranding.md",
+    "https://pydantic.dev/articles/q1-2025-summary.md",
+    "https://pydantic.dev/articles/rendreal-case-study.md",
+    "https://pydantic.dev/articles/restate-durable-execution-pydanticai.md",
+    "https://pydantic.dev/articles/runtime-layer-pydantic-ai-kitaru.md",
+    "https://pydantic.dev/articles/scaling-open-source-with-ai.md",
+    "https://pydantic.dev/articles/snowflake-cortex-pydantic-ai.md",
+    "https://pydantic.dev/articles/stackone-pydantic-ai-harness.md",
+    "https://pydantic.dev/articles/switching-from-braintrust.md",
+    "https://pydantic.dev/articles/the-code-is-the-graph.md",
+    "https://pydantic.dev/articles/the-harness-thesis.md",
+    "https://pydantic.dev/articles/the-human-in-the-loop-is-tired.md",
+    "https://pydantic.dev/articles/three-layer-evals-logfire.md",
+    "https://pydantic.dev/articles/tiger-data-ai-slack-bot-pydantic-logfire.md",
+    "https://pydantic.dev/articles/what-makes-a-good-harness.md",
+    "https://pydantic.dev/articles/when-agents-build-agents.md",
+    "https://pydantic.dev/articles/when-agents-improve-agents.md",
+    "https://pydantic.dev/articles/why-code-mode-is-the-future.md",
+    "https://pydantic.dev/articles/youdotcom-pydantic-ai-harness.md",
+    "https://pydantic.dev/articles/your-agent-would-rather-write-code.md",
+]

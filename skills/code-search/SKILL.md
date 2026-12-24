@@ -24,7 +24,7 @@ For a single "where is X / who calls X", the key calls:
 
 - Trace a symbol in one call (definition(s) + body + references): `mcp__plugin_dq-toolkit_dq__explore_symbol(name, site?, max_refs?, context?)` - prefer this over chaining `goto_definition` -> `get_record` -> `find_references`; references are capped at `max_refs` (default 50), full count in `total_references`
 - Go to definition: `mcp__plugin_dq-toolkit_dq__goto_definition(name)`
-- Find references / callers: `mcp__plugin_dq-toolkit_dq__find_references(name, site?, context?)` - `context=True` carries each call site's source line in `text`
+- Find references / callers: `mcp__plugin_dq-toolkit_dq__find_references(name, site?, context?, limit?)` - `context=True` carries each call site's source line in `text`
 - Full-text over symbols/docs: `mcp__plugin_dq-toolkit_dq__search_index(query, kind="code", site?, limit?, full?, offset?)` - `full=True` inlines each truncated hit's `body`; `offset` pages deeper and `total` counts lexical matches or distinct vector results and estimates hybrid results
 - Regex, structural, and discovery tools: the full tool table is in [references/code-search.md#mcp-tools-agent-surface](references/code-search.md#mcp-tools-agent-surface)
 

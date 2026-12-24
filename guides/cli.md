@@ -31,8 +31,10 @@ Run this from a Git working tree you want to index. DQ stores source text in the
 dq-sql index --repo "$PWD"
 dq-sql sources --kind code
 dq-sql def index_repo --json
-dq-sql refs index_repo --json
+dq-sql refs index_repo --limit 20 --context --json
 ```
+
+With a positive `--limit`, reference lookups report `truncated` in JSON. Only the returned references load source lines. Omit the limit to get every reference.
 
 For a GitHub clone cache, review `dq-scan --help` first. The optional `dq-scan refresh` command uses Git and the authenticated GitHub CLI to clone or update repositories. Run `dq-sql index` afterward. Local indexing alone requires no GitHub login.
 

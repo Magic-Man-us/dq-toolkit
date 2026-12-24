@@ -12,7 +12,7 @@ Use these MCP tools for code lookups. See the [batch and citation examples](../.
 | Fetch full record body | `mcp__plugin_dq-toolkit_dq__get_record(url)` |
 | Fetch several bodies at once | `mcp__plugin_dq-toolkit_dq__get_records(urls, max_chars?)` |
 | Go to definition | `mcp__plugin_dq-toolkit_dq__goto_definition(name)` |
-| Find references / callers | `mcp__plugin_dq-toolkit_dq__find_references(name, site?, context?)` |
+| Find references / callers | `mcp__plugin_dq-toolkit_dq__find_references(name, site?, context?, limit?)` |
 | Definition(s) + references in one call | `mcp__plugin_dq-toolkit_dq__explore_symbol(name, site?, max_refs?, context?)` |
 | Regex over raw source | `mcp__plugin_dq-toolkit_dq__grep_source(pattern, lang?, site?)` |
 | Structural (tree-sitter) | `mcp__plugin_dq-toolkit_dq__ast_query(query, lang, site?)` - `lang` required: `python`, `rust`, `typescript`, `javascript` or `go` |

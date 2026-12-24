@@ -334,7 +334,7 @@ mod tests {
                     TensorView::new(Dtype::I32, vec![3], &mapping).unwrap(),
                 ),
             ],
-            &None,
+            None,
         )
         .unwrap();
         let table = Table::load(packed, 3).unwrap();
@@ -366,7 +366,7 @@ mod tests {
                         TensorView::new(Dtype::I64, vec![1], &mapping).unwrap(),
                     ),
                 ],
-                &None,
+                None,
             )
             .unwrap();
             let result = Table::load(packed, 1);

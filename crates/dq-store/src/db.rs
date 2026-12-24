@@ -123,7 +123,7 @@ CREATE VIEW IF NOT EXISTS v_repos AS
            datetime(indexed_at, 'unixepoch') AS indexed_at FROM repos;
 ";
 
-pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     crate::vectors::register(conn)?;
     conn.execute_batch(SCHEMA)
 }
@@ -137,7 +137,7 @@ pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
 ///   - `synchronous=NORMAL`: safe under WAL and much faster for the bulk-insert
 ///     index path. `code.db` is a derived cache, so the durability tradeoff is moot.
 ///   - `cache_size`/`mmap_size`/`temp_store`: speed up the read-heavy query path.
-pub(crate) fn tune(conn: &Connection) -> rusqlite::Result<()> {
+pub fn tune(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "PRAGMA busy_timeout = 5000;
          PRAGMA foreign_keys = ON;
@@ -236,6 +236,26 @@ fn classify(conn: &Connection) -> rusqlite::Result<Heal> {
     Ok(Heal::Surgical(to_drop))
 }
 
+/// Open a published database read-only, without migrations or file creation.
+pub fn open_reader(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    crate::vectors::register(&conn)?;
+    tune(&conn)?;
+    Ok(conn)
+}
+
+/// Require an existing, current schema before applying an incremental update.
+pub fn open_current(path: &Path) -> rusqlite::Result<Connection> {
+    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    crate::vectors::register(&conn)?;
+    if !matches!(classify(&conn)?, Heal::Match) {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    tune(&conn)?;
+    Ok(conn)
+}
+
+/// Open a writable index, initializing new files and repairing only derived data.
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);

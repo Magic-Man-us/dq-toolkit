@@ -1,6 +1,6 @@
 use dq_scan::shard::Shard;
+use dq_store::symbols::Symbols;
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashMap;
 use std::path::Path;
 
 pub(crate) fn lang_of_path(path: &str) -> String {
@@ -70,8 +70,7 @@ pub(crate) fn index_shard(
     tx.execute("DELETE FROM refs WHERE repo = ?1", params![repo])?;
     tx.execute("DELETE FROM edges WHERE repo = ?1", params![repo])?;
     // Never resolve an ambiguous name to whichever file was scanned last.
-    let mut local = HashMap::new();
-    let mut global = HashMap::new();
+    let mut symbols = Symbols::default();
     {
         let mut s = tx.prepare(
             "INSERT INTO symbols(repo, path, lang, signature, body, anchor, heading_level, url,
@@ -96,15 +95,7 @@ pub(crate) fn index_shard(
                 m.and_then(|m| m.meta_json.as_deref()),
             ])?;
             if let Some(m) = m {
-                let id = Some(tx.last_insert_rowid());
-                local
-                    .entry((r.page.as_str(), m.name.as_str()))
-                    .and_modify(|v| *v = None)
-                    .or_insert(id);
-                global
-                    .entry(m.name.as_str())
-                    .and_modify(|v| *v = None)
-                    .or_insert(id);
+                symbols.add(&r.page, &m.name, tx.last_insert_rowid());
             }
         }
         let mut d = tx.prepare("INSERT INTO defs(name, repo, path, lang, line, end_line, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
@@ -128,17 +119,10 @@ pub(crate) fn index_shard(
             "INSERT INTO edges(repo, src, dst_name, dst_id, kind) VALUES (?1, ?2, ?3, ?4, ?5)",
         )?;
         for edge in &shard.edges {
-            let resolve = |name: &str| local.get(&(edge.path.as_str(), name)).copied().flatten();
-            let Some(src) = resolve(&edge.src_name) else {
+            let Some(src) = symbols.local(&edge.path, &edge.src_name) else {
                 continue;
             };
-            let dst = resolve(&edge.dst_name).or_else(|| {
-                if edge.kind == "contains" {
-                    None
-                } else {
-                    global.get(edge.dst_name.as_str()).copied().flatten()
-                }
-            });
+            let dst = symbols.destination(&edge.path, &edge.dst_name, &edge.kind);
             g.execute(params![repo, src, edge.dst_name, dst, edge.kind])?;
         }
     }

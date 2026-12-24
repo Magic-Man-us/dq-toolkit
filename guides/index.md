@@ -17,7 +17,7 @@ The engine stores code and documentation in `code.db`. Code records include symb
 ## How search works
 
 - **Lexical** uses SQLite FTS5 with Porter stemming. A title or signature match carries more weight than a body match. If no record matches every term, the engine tries matching any term.
-- **Vector** searches documentation embeddings stored in [sqlite-vec](https://github.com/asg017/sqlite-vec). The [embedding loader](../crates/dq-sql/src/embedding.rs) uses `minishlab/potion-base-8M` by default. Set `DQ_EMBED_MODEL` to select another compatible model.
+- **Vector** searches documentation embeddings stored in [sqlite-vec](https://github.com/asg017/sqlite-vec). The [embedding loader](../crates/dq-store/src/embedding.rs) uses `minishlab/potion-base-8M` by default. Set `DQ_EMBED_MODEL` to select another compatible model.
 - **Hybrid** combines both rankings using reciprocal rank fusion. This is the search default. Set `DQ_SEARCH_MODE` to change it. Code uses lexical matching. If the model or vectors are unavailable, the engine reports `lexical` in the JSON response.
 
 The first rebuild downloads about 30 MB into the Hugging Face cache. Subsequent rebuilds reuse embeddings keyed by model and text.
@@ -36,7 +36,7 @@ The first rebuild downloads about 30 MB into the Hugging Face cache. Subsequent 
 | `edges` | Symbol relationships: `inherits`, `contains` |
 | `defs` / `refs` | Definition and reference locations |
 
-Treat `code.db` as a rebuildable cache. DQ can recreate derived tables and indexes in place. A conflicting base schema can cause DQ to recreate the database, so keep unrelated SQLite files outside this directory.
+Treat `code.db` as a rebuildable cache. DQ can recreate derived tables and indexes in place. A conflicting base schema stops the operation and leaves the database intact.
 
 ```bash
 dq-sql rebuild                    # repopulate both: code (from clones) and docs (from data/*.jsonl), then embed docs

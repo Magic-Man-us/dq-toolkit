@@ -672,20 +672,7 @@ fn vector_page(
          ORDER BY vec_distance_cosine(v.embedding,?3),s.id",
     )?;
     let mut rows = stmt.query(params![site, category, crate::vectors::to_blob(query)])?;
-    let mut seen = std::collections::HashSet::new();
-    let mut total = 0;
-    let mut page = Vec::new();
-    while let Some(row) = rows.next()? {
-        let url: String = row.get(1)?;
-        if !url.is_empty() && !seen.insert(url) {
-            continue;
-        }
-        if total >= offset && page.len() < limit {
-            page.push(row.get(0)?);
-        }
-        total += 1;
-    }
-    Ok((page, total as i64))
+    crate::vectors::distinct_page(&mut rows, offset, limit)
 }
 
 /// Retrieve nearest documents within the requested site and category.

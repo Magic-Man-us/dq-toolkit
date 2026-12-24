@@ -5,7 +5,7 @@ use crate::{
     vectors,
 };
 use dq_engine::paths::db_path;
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{fs, path::Path};
@@ -134,7 +134,12 @@ impl Model {
         site: Option<&str>,
         kind: Option<&str>,
     ) -> Option<&vectors::Embedder> {
-        if !query::wants_vectors(mode, kind) || !vectors::has_vectors(index, site) {
+        let partition = if site.and_then(crate::docs::pydantic_category).is_some() {
+            Some("pydantic")
+        } else {
+            site
+        };
+        if !query::wants_vectors(mode, kind) || !vectors::has_vectors(index, partition) {
             return None;
         }
         // Retry on the next request if a background install hasn't finished yet.
@@ -212,9 +217,7 @@ impl Session {
         self.model = Model::default();
         let identity =
             fs::metadata(&path).map_err(|_| "local index unavailable. Run dq-sql rebuild first")?;
-        let index = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        vectors::register(&index)?;
-        crate::db::tune(&index)?;
+        let index = crate::db::open_reader(&path)?;
         self.store = Some(Store {
             index,
             identity,

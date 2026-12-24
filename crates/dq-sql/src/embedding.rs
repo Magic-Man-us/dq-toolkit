@@ -139,7 +139,7 @@ impl Table {
         let index = self.mapping.get(token).copied().unwrap_or(token);
         let weight = self.weights.get(token).copied().unwrap_or(1.);
         let row = self.bytes[self.offset..]
-            .chunks_exact(DIM * self.dtype.size())
+            .chunks_exact(DIM * self.dtype.bitsize() / 8)
             .nth(index)
             .ok_or("token outside model vocabulary")?;
         match self.dtype {

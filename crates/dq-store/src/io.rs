@@ -195,6 +195,9 @@ pub fn import(conn: &mut Connection, reader: impl BufRead) -> Result<ImportStats
     let mut stats = ImportStats::default();
     let mut ids = std::collections::HashMap::new();
     let mut touched = std::collections::HashSet::new();
+    // A stream can begin with symbols, edges or refs without a registry row.
+    // Check each destination once, before this transaction first writes to it.
+    let mut checked = std::collections::HashSet::new();
     for (i, line) in reader.lines().enumerate() {
         let line = line?;
         if line.trim().is_empty() {
@@ -202,6 +205,28 @@ pub fn import(conn: &mut Connection, reader: impl BufRead) -> Result<ImportStats
         }
         let rec: Record = serde_json::from_str(&line)
             .map_err(|e| format!("import: malformed JSON on line {}: {e}", i + 1))?;
+        let destination = match &rec {
+            Record::Source { repo, .. }
+            | Record::Symbol { repo, .. }
+            | Record::Edge { repo, .. }
+            | Record::Def { repo, .. }
+            | Record::Ref { repo, .. } => repo,
+        };
+        if !checked.contains(destination) {
+            let owned: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sources WHERE name=?1
+                   AND (kind='doc' OR origin_type='snapshot' OR meta IS NOT NULL))",
+                [destination],
+                |r| r.get(0),
+            )?;
+            if owned {
+                return Err(format!(
+                    "import would alter managed code or documentation: {destination}"
+                )
+                .into());
+            }
+            checked.insert(destination.clone());
+        }
         match rec {
             Record::Source {
                 version,

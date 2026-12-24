@@ -259,6 +259,24 @@ class Reliability(unittest.TestCase):
         self.call("dq-sql", "import", "old.dump")
         self.assertEqual(self.sources("doc"), before)
 
+    def test_headerless_collision_rolls_back(self) -> None:
+        """Protect an existing source even if a dump omits its header."""
+        self.seed_docs()
+        row = dict(type="ref", path="f", name="symbol", line=1, col=1)
+        dump = self.root / "refs.dump"
+        dump.write_text(
+            json.dumps(dict(row, repo="first"))
+            + "\n"
+            + json.dumps(dict(row, repo="guide"))
+        )
+        result = self.call("dq-sql", "import", dump, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(
+                db.execute("SELECT count(*) FROM refs").fetchone()[0], 0
+            )
+        self.assertEqual(self.sources("doc")[0]["symbols"], 1)
+
     def test_export_roundtrip(self) -> None:
         """A clean import must preserve the documentation registry."""
         self.seed_docs()

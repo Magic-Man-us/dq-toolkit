@@ -344,7 +344,13 @@ pub fn dispatch(
         }
     } else if !matches!(
         name,
-        "search_index" | "scan_index" | "scan_pydantic" | "search_pydantic"
+        "search_index"
+            | "scan_index"
+            | "scan_pydantic"
+            | "search_pydantic"
+            | "get_records"
+            | "get_record"
+            | "find_references"
     ) || std::env::var_os("DQ_DQ_SQL_BIN").is_some_and(|p| !p.is_empty())
     {
         return call(name, args);
@@ -367,22 +373,26 @@ pub fn dispatch(
         } else {
             session.search(&request)
         }
-    } else if reader {
-        session.read(name, args, dq::MAX_OUTPUT_BYTES)
-    } else {
+    } else if name == "scan_index" {
         session.scan(serde_json::from_slice(&input).map_err(|e| EngineError(e.to_string()))?)
+    } else if !reader && matches!(name, "get_record" | "get_records") {
+        session.read_records(name, args, dq::MAX_OUTPUT_BYTES)
+    } else {
+        session.read(name, args, dq::MAX_OUTPUT_BYTES)
     }
     .map_err(|e| EngineError(e.to_string()))?;
-    if serde_json::to_vec(&value)
-        .map_err(|e| EngineError(e.to_string()))?
-        .len()
-        > dq::MAX_OUTPUT_BYTES
-    {
+    Ok(value)
+}
+
+/// Bound the same serialized payload that goes to the client.
+pub fn encode(value: &Value) -> Result<String, EngineError> {
+    let text = serde_json::to_string(value).map_err(|e| EngineError(e.to_string()))?;
+    if text.len() > dq::MAX_OUTPUT_BYTES {
         return Err(EngineError(
             "result too large, reduce limit or max_chars".into(),
         ));
     }
-    Ok(value)
+    Ok(text)
 }
 
 pub fn call(name: &str, args: &Value) -> Result<Value, EngineError> {

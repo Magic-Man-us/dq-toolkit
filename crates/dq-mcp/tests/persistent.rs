@@ -141,3 +141,41 @@ fn stdio_reads_commits_and_recovers_from_errors_without_a_cli_binary() {
     assert!(server.wait().unwrap().success());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn standalone_batch_keeps_feedback_locators_for_repeated_urls() {
+    let dir = std::env::temp_dir().join(format!("dq-batch-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let db = dq_sql::db::open(&dir.join("dq/code.db")).unwrap();
+    db.execute_batch("INSERT INTO symbols(repo,path,signature,body,url) VALUES('test','a.rs','fn read()','test body','a.rs#L1-L2')").unwrap();
+    let mut server = Command::new(env!("CARGO_BIN_EXE_dq-mcp"))
+        .env("XDG_DATA_HOME", &dir)
+        .env_remove("DQ_MCP_PROFILE")
+        .env_remove("DQ_DQ_SQL_BIN")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+        "name":"get_records", "arguments":{"urls":["a.rs#L1-L2","missing","a.rs#L1-L2"]}
+    }});
+    writeln!(server.stdin.take().unwrap(), "{request}").unwrap();
+    let response = server.wait_with_output().unwrap();
+    assert!(response.status.success());
+    let reply: Value = serde_json::from_slice(&response.stdout).unwrap();
+    let result: Value =
+        serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let rows = result["results"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0], rows[1]);
+    let feedback = dq_sql::db::open_reader(&dir.join("dq/feedback.db")).unwrap();
+    let id: String = feedback
+        .query_row("SELECT id FROM locator WHERE url='a.rs#L1-L2'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(rows[0]["id"], id);
+    drop(feedback);
+    drop(db);
+    std::fs::remove_dir_all(dir).unwrap();
+}

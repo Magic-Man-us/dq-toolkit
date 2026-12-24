@@ -114,9 +114,9 @@ fn excerpt(body: &str, query: &str, max: usize) -> (String, bool) {
     (s, lead || tail)
 }
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct FullRecord {
+pub struct FullRecord<H = crate::records::Handle> {
     #[serde(flatten)]
-    pub handle: crate::records::Handle,
+    pub handle: H,
     pub repo: String,
     pub path: String,
     pub lang: String,
@@ -129,13 +129,22 @@ pub struct FullRecord {
 /// symbol, not a snippet. The retrieval half of search: find the URL via `search`,
 /// then pull the full text here so callers never have to leave dq for the real page.
 pub fn get(conn: &Connection, url: &str) -> rusqlite::Result<Vec<FullRecord>> {
-    let mut stmt = conn.prepare(
+    get_with(conn, url, handle)
+}
+
+/// Read-only deployments never register locators, so skip hashing full bodies.
+pub(crate) fn get_with<H>(
+    conn: &Connection,
+    url: &str,
+    make_handle: impl Fn(&rusqlite::Row, &str) -> rusqlite::Result<H>,
+) -> rusqlite::Result<Vec<FullRecord<H>>> {
+    let mut stmt = conn.prepare_cached(
         "SELECT repo, path, lang, signature, url, body, kind FROM symbols WHERE url = ? LIMIT 20",
     )?;
     let rows = stmt.query_map(params![url], |r| {
         let body: String = r.get(5)?;
         Ok(FullRecord {
-            handle: handle(r, &body)?,
+            handle: make_handle(r, &body)?,
             repo: r.get(0)?,
             path: r.get(1)?,
             lang: r.get(2)?,
@@ -892,7 +901,7 @@ fn push_filters(
     }
 }
 
-fn handle(r: &rusqlite::Row, body: &str) -> rusqlite::Result<crate::records::Handle> {
+pub(crate) fn handle(r: &rusqlite::Row, body: &str) -> rusqlite::Result<crate::records::Handle> {
     Ok(crate::records::Handle::new(
         &r.get::<_, String>(6)?,
         &r.get::<_, String>(0)?,
@@ -987,7 +996,7 @@ fn now_secs() -> i64 {
 /// sources with no sync state, which says nothing about upstream verification.
 pub fn freshness_note(conn: &Connection, repos: &[String]) -> Option<String> {
     let mut stmt = conn
-        .prepare(&format!("{SOURCE_QUERY} WHERE name=?1"))
+        .prepare_cached(&format!("{SOURCE_QUERY} WHERE name=?1"))
         .ok()?;
     let mut notes = Vec::new();
     let now = now_secs();

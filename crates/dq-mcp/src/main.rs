@@ -156,21 +156,23 @@ fn tools_call(
     // Per MCP, a tool's own failure is a result with isError=true, not a
     // protocol-level error — the model sees the message and can adapt.
     let start = std::time::Instant::now();
-    match tools::dispatch(session, name, args) {
-        Ok(result) => {
-            if let Some(hints) = hints {
-                hints.record(name, &result);
-            }
-            success(
-                id,
-                json!({
-                    "content": [{ "type": "text", "text": serde_json::to_string(&result).unwrap_or_default() }],
-                    "isError": false,
-                    "_meta":{"dq_worker_us":start.elapsed().as_micros() as u64,
-                             "dq_cache_hit":name=="search_index" && session.cache_hit()},
-                }),
-            )
+    let reply = tools::dispatch(session, name, args).and_then(|result| {
+        let text = tools::encode(&result)?;
+        if let Some(hints) = hints {
+            hints.record(name, &result);
         }
+        Ok(text)
+    });
+    match reply {
+        Ok(text) => success(
+            id,
+            json!({
+                "content": [{ "type": "text", "text": text }],
+                "isError": false,
+                "_meta":{"dq_worker_us":start.elapsed().as_micros() as u64,
+                         "dq_cache_hit":name=="search_index" && session.cache_hit()},
+            }),
+        ),
         Err(EngineError(message)) => success(
             id,
             json!({
@@ -182,7 +184,9 @@ fn tools_call(
 }
 
 fn success(id: Value, result: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+    let mut response = json!({ "jsonrpc": "2.0", "id": id });
+    response["result"] = result;
+    response
 }
 
 fn error(id: Value, code: i64, message: &str) -> Value {

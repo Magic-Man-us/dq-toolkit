@@ -13,12 +13,28 @@ fn required<'a>(args: &'a Value, name: &str) -> Result<&'a str> {
 impl Session {
     /// Read a catalog, graph or record without starting a second DQ process.
     pub fn read(&mut self, name: &str, args: &Value, max_bytes: usize) -> Result<Value> {
+        self.read_inner(name, args, max_bytes, false)
+    }
+
+    /// Retrieve records and register their locators for standalone feedback.
+    pub fn read_records(&mut self, name: &str, args: &Value, max_bytes: usize) -> Result<Value> {
+        self.read_inner(name, args, max_bytes, true)
+    }
+
+    fn read_inner(
+        &mut self,
+        name: &str,
+        args: &Value,
+        max_bytes: usize,
+        register: bool,
+    ) -> Result<Value> {
         self.connect()?;
         let tx = self.store.as_ref().unwrap().index.unchecked_transaction()?;
         let site = args["site"].as_str();
         let context = args["context"].as_bool().unwrap_or(false);
         let mut repos = Vec::new();
         let mut clipped = false;
+        let mut locators = Vec::new();
         let mut result = match name {
             "list_repos" => json!({"results":query::manifest(&tx)?}),
             "list_sources" => json!({"results":query::sources(&tx, args["kind"].as_str())?}),
@@ -43,10 +59,30 @@ impl Session {
                             .ok_or("max_chars must be positive")?,
                     )?,
                 };
-                let mut rows = Vec::new();
-                let mut remaining = max_bytes.saturating_sub(1024);
+                // Resolve a URL once per snapshot, preserving repeated positions
+                // and every matching repository for ambiguous handles.
+                let mut rows: Vec<Value> = Vec::new();
+                let mut seen = std::collections::HashMap::<&str, std::ops::Range<usize>>::new();
+                let mut sizes: Vec<usize> = Vec::new();
+                let mut budget = super::Budget(max_bytes.saturating_sub(1024));
                 'batch: for url in urls {
-                    for mut row in query::get(&tx, url)? {
+                    if let Some(range) = seen.get(url) {
+                        for i in range.clone() {
+                            if budget.0 < sizes[i] {
+                                clipped = true;
+                                break 'batch;
+                            }
+                            budget.0 -= sizes[i];
+                            sizes.push(sizes[i]);
+                            rows.push(rows[i].clone());
+                        }
+                        continue;
+                    }
+                    let start = rows.len();
+                    let records = query::get_with(&tx, url, |r, body| {
+                        register.then(|| query::handle(r, body)).transpose()
+                    })?;
+                    for mut row in records {
                         if let Some((end, _)) = (row.body.len() > cap)
                             .then(|| row.body.char_indices().nth(cap))
                             .flatten()
@@ -54,17 +90,24 @@ impl Session {
                             row.body.truncate(end);
                             row.body.push_str(&format!("\n…[truncated to {cap} chars]"));
                         }
-                        let len = serde_json::to_vec(&row)?.len() + 1;
-                        if len > remaining {
+                        let prior = budget.0;
+                        if serde_json::to_writer(&mut budget, &row).is_err() || budget.0 == 0 {
                             clipped = true;
                             break 'batch;
                         }
-                        remaining -= len;
+                        budget.0 -= 1;
+                        sizes.push(prior - budget.0);
+                        if let Some(handle) = &row.handle {
+                            locators.push((handle.clone(), row.repo.clone(), row.url.clone()));
+                        }
                         repos.push(row.repo.clone());
-                        rows.push(row);
+                        rows.push(serde_json::to_value(row)?);
                     }
+                    seen.insert(url, start..rows.len());
                 }
-                json!({"results":rows})
+                let mut result = json!({});
+                result["results"] = Value::Array(rows);
+                result
             }
             "goto_definition" | "find_references" | "explore_symbol" => {
                 let symbol = required(args, "name")?;
@@ -152,6 +195,16 @@ impl Session {
             _ => return Err(format!("unknown read tool {name}").into()),
         };
         let mut note = query::freshness_note(&tx, &repos);
+        drop(tx);
+        if !locators.is_empty() {
+            let keys = locators.iter().map(|(h, r, u)| (h, r.as_str(), u.as_str()));
+            if super::Locators::acquire(&mut self.locators)
+                .and_then(|db| crate::records::register(db, keys))
+                .is_err()
+            {
+                note = Some("Local feedback storage unavailable, use URLs for retrieval".into());
+            }
+        }
         if clipped {
             let warning = "Results clipped. Reduce urls or max_chars.";
             note = Some(note.map_or_else(|| warning.to_owned(), |s| format!("{s}. {warning}")));

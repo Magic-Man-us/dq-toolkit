@@ -12,6 +12,23 @@ use std::{fs, path::Path};
 
 mod cache;
 mod reads;
+
+/// Count escaped JSON bytes without allocating a second copy of the payload.
+struct Budget(usize);
+
+impl std::io::Write for Budget {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_sub(bytes.len())
+            .ok_or_else(|| std::io::Error::other("output too large"))?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 use cache::Cache;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -320,7 +337,7 @@ fn execute(
         c.cache_full = !register;
         c.refresh(&index)?;
     }
-    let mut page = if let Some(mut hit) = cache.as_ref().and_then(|c| c.lookup(request)) {
+    let mut page = if let Some(mut hit) = cache.as_mut().and_then(|c| c.lookup(request)) {
         hit.cached = true;
         hit
     } else {

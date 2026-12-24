@@ -82,9 +82,12 @@ pub fn read(id: Value, params: &Value, session: &mut dq_sql::session::Session) -
         return error(id, -32603, "Index read failed");
     };
     links(&mut body);
+    let Ok(text) = tools::encode(&body) else {
+        return error(id, -32603, "Index resource too large");
+    };
     success(
         id,
-        json!({"contents":[{"uri":uri,"mimeType":"application/json","text":body.to_string()}]}),
+        json!({"contents":[{"uri":uri,"mimeType":"application/json","text":text}]}),
     )
 }
 

@@ -47,7 +47,7 @@ load() {
   jobs="$(( $(nproc 2>/dev/null || echo 2) / 2 ))"; [ "$jobs" -lt 1 ] && jobs=1
   throttle="nice -n 19"
   command -v ionice >/dev/null 2>&1 && throttle="ionice -c3 $throttle"
-  out="$(DQ_MAX_THREADS="$jobs" $throttle "$bin" rebuild --docs-root "$ROOT" 2>&1)" || {
+  out="$(DQ_MAX_THREADS="$jobs" $throttle "$bin" rebuild --docs-only --docs-root "$ROOT" 2>&1)" || {
     printf '%s\n' "$out"; echo "dq-toolkit: docs load FAILED"; return 1;
   }
   printf '%s\n' "$out"

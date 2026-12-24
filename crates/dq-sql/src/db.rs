@@ -156,7 +156,7 @@ fn schema_objects(conn: &Connection) -> rusqlite::Result<BTreeSet<(String, Strin
 
 // The set of schema objects the current code would create. Cached: built once
 // in a throwaway in-memory DB. Editing SCHEMA changes this, which is what makes
-// every existing code.db auto-rebuild — no version number to bump.
+// every existing code.db check for migrations — no version number to bump.
 fn expected_schema() -> &'static BTreeSet<(String, String)> {
     static EXPECTED: OnceLock<BTreeSet<(String, String)>> = OnceLock::new();
     EXPECTED.get_or_init(|| {
@@ -175,8 +175,8 @@ enum Heal {
     /// Only derived objects (FTS / index / view / trigger) drifted; recreate them
     /// in place and rebuild the FTS from `symbols`. Carries the object names to drop.
     Surgical(Vec<String>),
-    /// A base table changed/-missing, or a foreign table is present — wipe and rebuild.
-    Wipe,
+    Initialize,
+    Incompatible,
 }
 
 /// The `DROP` statement for a live object, derived from its stored `CREATE` SQL.
@@ -194,14 +194,14 @@ fn drop_stmt(name: &str, sql: &str) -> String {
     format!("DROP {kw} IF EXISTS \"{name}\";")
 }
 
-fn classify(conn: &Connection) -> Heal {
-    let live = match schema_objects(conn) {
-        Ok(m) => m,
-        Err(_) => return Heal::Wipe,
-    };
+fn classify(conn: &Connection) -> rusqlite::Result<Heal> {
+    let live = schema_objects(conn)?;
+    if live.is_empty() {
+        return Ok(Heal::Initialize);
+    }
     let expected = expected_schema();
     if &live == expected {
-        return Heal::Match;
+        return Ok(Heal::Match);
     }
     let live_map: std::collections::BTreeMap<&str, &str> =
         live.iter().map(|(n, s)| (n.as_str(), s.as_str())).collect();
@@ -210,15 +210,15 @@ fn classify(conn: &Connection) -> Heal {
         .map(|(n, s)| (n.as_str(), s.as_str()))
         .collect();
 
-    // Every base table must be present with matching SQL, else wipe (its data
+    // Every base table must be present with matching SQL, else stop (its data
     // is derived from expensive external sources and can't be cheaply preserved).
     for b in BASE_TABLES {
         if live_map.get(b) != exp_map.get(b) {
-            return Heal::Wipe;
+            return Ok(Heal::Incompatible);
         }
     }
     // Collect drifted/extra live objects to drop. A foreign *table* (not in expected)
-    // means an unknown/foreign DB — wipe rather than surgically poke it.
+    // means an unknown/foreign DB — leave it untouched.
     let mut to_drop = Vec::new();
     for (name, sql) in &live {
         if exp_map.get(name.as_str()) == Some(&sql.as_str()) {
@@ -229,62 +229,51 @@ fn classify(conn: &Connection) -> Heal {
             u.starts_with("CREATE TABLE") || u.starts_with("CREATE VIRTUAL TABLE")
         };
         if is_table && !exp_map.contains_key(name.as_str()) {
-            return Heal::Wipe; // foreign table
+            return Ok(Heal::Incompatible); // foreign table
         }
         to_drop.push(name.clone());
     }
-    Heal::Surgical(to_drop)
+    Ok(Heal::Surgical(to_drop))
 }
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if path.exists() {
-        // Open once and classify against that connection — the common `Match`
-        // path then returns it directly instead of re-opening and re-running the
-        // full `CREATE … IF NOT EXISTS` DDL batch on every query.
-        let mut conn = Connection::open(path)?;
-        crate::vectors::register(&conn)?;
-        match classify(&conn) {
-            Heal::Match => {
-                tune(&conn)?;
-                return Ok(conn);
-            }
-            Heal::Surgical(drop_names) => {
-                let live = schema_objects(&conn)?;
-                let sql_of: std::collections::BTreeMap<&str, &str> =
-                    live.iter().map(|(n, s)| (n.as_str(), s.as_str())).collect();
-                for name in &drop_names {
-                    if let Some(sql) = sql_of.get(name.as_str()) {
-                        conn.execute_batch(&drop_stmt(name, sql))?;
-                    }
+    // Classify the connection we actually opened, including new, empty files.
+    let mut conn = Connection::open(path)?;
+    crate::vectors::register(&conn)?;
+    match classify(&conn)? {
+        Heal::Match => {}
+        Heal::Surgical(drop_names) => {
+            let live = schema_objects(&conn)?;
+            let sql_of: std::collections::BTreeMap<&str, &str> =
+                live.iter().map(|(n, s)| (n.as_str(), s.as_str())).collect();
+            for name in &drop_names {
+                if let Some(sql) = sql_of.get(name.as_str()) {
+                    conn.execute_batch(&drop_stmt(name, sql))?;
                 }
-                migrate(&conn)?; // recreates dropped/missing objects with current SQL
-                conn.execute_batch("INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild');")?;
-                // Refill doc vectors a dropped symbols_vec lost, from the cache only:
-                // loading the model here would tax every command that opens the DB.
-                crate::vectors::sync(&mut conn, &crate::vectors::model_id(), None)?;
-                tune(&conn)?;
-                eprintln!(
-                    "dq-sql: symbols_fts/derived schema healed in place — base data preserved"
-                );
-                return Ok(conn);
             }
-            Heal::Wipe => {
-                drop(conn); // close before unlinking so the rebuild starts clean
-                let display = path.display().to_string();
-                for suffix in ["", "-wal", "-shm"] {
-                    let _ = std::fs::remove_file(format!("{display}{suffix}"));
-                }
-                eprintln!(
-                    "dq-sql: code.db rebuilt — run 'dq-sql index' / 'dq-sql rebuild' to repopulate"
-                );
-            }
+            migrate(&conn)?; // recreates dropped/missing objects with current SQL
+            conn.execute_batch("INSERT INTO symbols_fts(symbols_fts) VALUES('rebuild');")?;
+            // Refill doc vectors a dropped symbols_vec lost, from the cache only:
+            // loading the model here would tax every command that opens the DB.
+            crate::vectors::sync(&mut conn, &crate::vectors::model_id(), None)?;
+            eprintln!("dq-sql: symbols_fts/derived schema healed in place — base data preserved");
+        }
+        Heal::Initialize => migrate(&conn)?,
+        Heal::Incompatible => {
+            let message = format!(
+                "incompatible database at {} left untouched. \
+                 Back it up and move it aside before rebuilding",
+                path.display()
+            );
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA),
+                Some(message),
+            ));
         }
     }
-    let conn = Connection::open(path)?;
-    migrate(&conn)?;
     tune(&conn)?;
     Ok(conn)
 }
@@ -610,7 +599,7 @@ mod tests {
     }
 
     #[test]
-    fn open_rebuilds_on_schema_drift_and_preserves_when_current() {
+    fn open_preserves_foreign_and_current_databases() {
         let dir = std::env::temp_dir().join(format!("dqmcp_heal_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -622,16 +611,15 @@ mod tests {
             c.execute_batch("CREATE TABLE junk(x);").unwrap();
             c.execute("INSERT INTO junk(x) VALUES(1)", []).unwrap();
         }
-        let conn = open(&path).unwrap();
+        assert!(open(&path).is_err());
+        let old = Connection::open(&path).unwrap();
         assert_eq!(
-            &schema_objects(&conn).unwrap(),
-            expected_schema(),
-            "stale db must be rebuilt"
+            old.query_row("SELECT x FROM junk", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
         );
-        let junk: rusqlite::Result<i64> =
-            conn.query_row("SELECT count(*) FROM junk", [], |r| r.get(0));
-        assert!(junk.is_err(), "the foreign 'junk' table must be gone");
-        drop(conn);
+        drop(old);
+        let path = dir.join("current.db");
 
         // A correct DB must NOT be wiped: data survives a re-open.
         {

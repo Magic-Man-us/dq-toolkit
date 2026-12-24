@@ -138,10 +138,11 @@ impl Model {
             return None;
         }
         // Retry on the next request if a background install hasn't finished yet.
-        if self.0.is_none() {
+        let active = vectors::active_model(index).ok()??;
+        if self.0.as_ref().is_none_or(|m| m.fingerprint() != active) {
             self.0 = vectors::Embedder::cached().ok();
         }
-        self.0.as_ref()
+        self.0.as_ref().filter(|m| m.fingerprint() == active)
     }
 }
 

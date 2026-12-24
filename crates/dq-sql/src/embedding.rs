@@ -166,6 +166,7 @@ impl Table {
 
 pub struct Embedder {
     id: String,
+    fingerprint: String,
     tokenizer: Kitoken,
     unknown: Option<u32>,
     normalize: bool,
@@ -238,8 +239,19 @@ impl Embedder {
             .ok_or("empty tokenizer")? as usize
             + 1;
         let tokenizer = Kitoken::from_definition(definition)?;
-        let table = Table::load(fs::read(weights)?, tokens)?;
+        let weights = fs::read(weights)?;
+        // Identify the loaded snapshot even when a local model changes in place.
+        let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+        digest.update(b"dq-model2vec-v1");
+        digest.update(&(max_length as u64).to_le_bytes());
+        digest.update(&[config.normalize.unwrap_or(true) as u8]);
+        digest.update(&(raw_tokenizer.len() as u64).to_le_bytes());
+        digest.update(&raw_tokenizer);
+        digest.update(&weights);
+        let table = Table::load(weights, tokens)?;
+        let fingerprint = format!("{:?}", digest.finish());
         Ok(Self {
+            fingerprint,
             id,
             tokenizer,
             unknown,
@@ -249,6 +261,10 @@ impl Embedder {
             raw_tokenizer,
             max_chars: std::sync::OnceLock::new(),
         })
+    }
+
+    pub(crate) fn fingerprint(&self) -> &str {
+        &self.fingerprint
     }
 
     pub fn id(&self) -> &str {

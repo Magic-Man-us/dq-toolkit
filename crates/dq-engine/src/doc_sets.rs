@@ -76,6 +76,9 @@ pub struct DocSetEntry {
     pub description: String,
     pub data_dir: String,
     pub jsonl_files: Vec<String>,
+    /// A refresh-only set may be absent until its first successful ingestion.
+    #[serde(default)]
+    pub optional_until_ingested: bool,
     #[serde(default)]
     pub category_prefix: Option<String>,
     #[serde(default)]
@@ -191,7 +194,9 @@ exclude = ["changelog"]
         let m = parse(toml).unwrap();
         // recipe with its own exclude gets the default appended
         assert!(m.sets[0].ingest[0].exclude.contains(&"theme".to_string()));
-        assert!(m.sets[0].ingest[0].exclude.contains(&"changelog".to_string()));
+        assert!(m.sets[0].ingest[0]
+            .exclude
+            .contains(&"changelog".to_string()));
         // a recipe that already lists it is not duplicated
         assert_eq!(
             m.sets[0].ingest[1]

@@ -59,6 +59,24 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 fn run_refresh(args: &[String]) {
+    if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
+        print_usage();
+        return;
+    }
+    let mut flags = args.iter();
+    while let Some(flag) = flags.next() {
+        match flag.as_str() {
+            "--force" | "--print-changed" => {}
+            "--source" | "--docs-root"
+                if flags
+                    .next()
+                    .is_some_and(|v| !v.starts_with('-') && !v.is_empty()) => {}
+            _ => {
+                eprintln!("refresh: invalid argument or missing value for {flag}");
+                std::process::exit(2);
+            }
+        }
+    }
     let root = std::env::var("DQ_DOCS_ROOT")
         .ok()
         .filter(|s| !s.is_empty())
@@ -114,10 +132,11 @@ fn run_resolve(args: &[String]) {
         .unwrap_or_else(|| std::env::current_dir().unwrap());
     let cfg =
         std::fs::read_to_string(docs_root.join("config").join("doc_sets.toml")).unwrap_or_default();
-    let manifest = dq_engine::doc_sets::parse(&cfg).unwrap_or(dq_engine::doc_sets::DocSetManifest {
-        default_exclude: vec![],
-        sets: vec![],
-    });
+    let manifest =
+        dq_engine::doc_sets::parse(&cfg).unwrap_or(dq_engine::doc_sets::DocSetManifest {
+            default_exclude: vec![],
+            sets: vec![],
+        });
     let proposal = resolve::resolve(&root, &manifest, &resolve::github::LiveProbe);
     if args.iter().any(|a| a == "--json") {
         println!("{}", serde_json::to_string_pretty(&proposal).unwrap());

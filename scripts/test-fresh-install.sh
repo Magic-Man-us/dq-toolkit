@@ -44,6 +44,12 @@ export HOME="$T/home" XDG_CACHE_HOME="$T/home/.cache" XDG_DATA_HOME="$T/home/.lo
 export CLAUDE_PLUGIN_ROOT="$T/plugin" CLAUDE_PLUGIN_DATA="$T/data" CLAUDE_PROJECT_DIR="$T/project"
 # The minimal MCP environment below also uses the disposable HOME for its model cache.
 unset DQ_DOCS_ROOT DQ_SEARCH_MODE DQ_EMBED_MODEL HF_HOME DQ_FEEDBACK
+# Local offline runs can seed the same cache the installer would download.
+hub="$HOME/.cache/huggingface/hub/models--minishlab--potion-base-8M"
+if [ -n "${DQ_TEST_MODEL_CACHE:-}" ]; then
+  mkdir -p "$(dirname "$hub")"
+  cp -a "$DQ_TEST_MODEL_CACHE" "$hub"
+fi
 S="$T/plugin/scripts"
 
 # Install prebuilt binaries with the fingerprint ensure-binaries.sh expects, so it takes its
@@ -73,6 +79,12 @@ mode="$("$DQ" search "persist agent state to disk" --site strands -k 1 --json \
   | sed -n 's/.*"mode":"\([a-z]*\)".*/\1/p')"
 [ "$mode" = "hybrid" ] || fail "search ran in mode '$mode', expected hybrid"
 pass "docs loaded and embedded (hybrid search)"
+if [ "${DQ_VERIFY_RELIABILITY:-0}" = 1 ]; then
+  snapshot="$hub/snapshots/$(cat "$hub/refs/main")"
+  [ -f "$snapshot/model.safetensors" ] || fail "model missing for regression tests"
+  PATH="$T/data/bin:$PATH" DQ_EMBED_MODEL="$snapshot" python3 "$REPO/tests/test_reliability.py"
+  pass "isolated reliability regressions"
+fi
 msg="$("$S/doc-catalog.sh")"
 case "$msg" in *"- strands ("*) pass "doc catalog lists the sets" ;; *) fail "doc-catalog.sh said: $msg" ;; esac
 

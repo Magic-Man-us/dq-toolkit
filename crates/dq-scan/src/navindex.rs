@@ -39,6 +39,8 @@ pub struct SymbolMeta {
 /// A relationship between two symbols (resolved to ids at index time).
 #[derive(Serialize, Deserialize, Clone)]
 pub struct EdgeEntry {
+    #[serde(default)]
+    pub path: String,
     pub src_name: String,
     pub dst_name: String,
     pub kind: String, // "inherits" | "contains"

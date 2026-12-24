@@ -201,9 +201,22 @@ Doc records also carry a semantic vector, stored in [sqlite-vec](https://github.
 | `edges` | Symbol relationships: `inherits`, `contains` |
 | `defs` / `refs` | Definition and reference locations |
 
-The DB is a derived cache and self-heals to the current schema: if only derived objects drift (FTS or vector table, indexes, views, triggers), `dq-sql` recreates just those in place — no re-clone, no re-index. Only a base-table change (or a foreign DB) triggers a full wipe-and-repopulate. Build/refresh:
+### Protecting the index during updates
+
+Use `dq-sql rebuild --docs-only` to reload the manifest without scanning the clone cache. The plugin uses this path on startup. Removing a set from the manifest deliberately removes its indexed rows. A missing or unreadable declared file instead rolls back the reload. A set marked `optional_until_ingested = true` can be absent on first install. This covers the Pydantic blog, which arrives through refresh.
+
+A cache scan prunes only missing committed clones under the scanned root. A missing cache directory leaves the index alone. Give each working tree and doc set a distinct name. Indexing a different source under an existing name returns an error.
+
+If SQLite is busy, let the writer finish and retry. DQ can repair derived indexes, views, triggers and vector tables in place. It leaves an incompatible base schema or foreign database untouched. Before rebuilding from scratch, stop all DQ processes and preserve the database and its SQLite sidecars together.
+
+Run `dq-sql embed` after upgrading an older index or changing the embedding model. DQ fingerprints the weights, tokenizer and effective settings. Search falls back to lexical retrieval until the active vectors match the model. Plain vector searches compute exact totals across distinct filtered documents, including pages beyond 4,096 rows. This requires ranking the full filtered set. Default hybrid search uses a bounded candidate pool and reports an estimated total.
+
+`dq-sql export --out index.jsonl` writes a version 2 dump with both source kinds, symbol metadata, graph edges, definitions and references. Import into a fresh data directory with `dq-sql import index.jsonl`, then run `dq-sql embed` to generate vectors. Import also accepts older dumps and reconstructs document registrations from their symbols. Feedback and cached vectors are separate from the dump.
+
+### Updating the index
 
 ```bash
+dq-sql rebuild --docs-only        # update docs and preserve working trees
 dq-sql rebuild                    # repopulate both: code (from clones) and docs (from data/*.jsonl), then embed docs
 dq-sql embed                      # (re)embed doc records only
 dq-sql index                      # code only, incremental, HEAD-gated (frequent path)

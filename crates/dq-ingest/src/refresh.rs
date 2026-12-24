@@ -79,34 +79,40 @@ pub fn git_head(location: &str, branch: Option<&str>) -> Result<String, String> 
         .ok_or_else(|| format!("no ref for {location} {}", branch.unwrap_or("HEAD")))
 }
 
-/// local change-signal: FNV-1a over sorted (relpath, size) of files under `dir`.
-pub fn local_hash(dir: &str) -> String {
-    fn walk(root: &Path, base: &Path, out: &mut Vec<(String, u64)>) {
-        if let Ok(rd) = std::fs::read_dir(root) {
-            for e in rd.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    walk(&p, base, out);
-                } else if let Ok(m) = e.metadata() {
-                    let rel = p
-                        .strip_prefix(base)
-                        .unwrap_or(&p)
-                        .to_string_lossy()
-                        .to_string();
-                    out.push((rel, m.len()));
-                }
+/// Hash local file contents as well as names. An incomplete traversal cannot
+/// certify freshness, so propagate errors rather than persisting a partial scan.
+pub fn local_hash(dir: &str) -> std::io::Result<String> {
+    fn walk(root: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
+        for item in std::fs::read_dir(root)? {
+            let entry = item?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                walk(&entry.path(), files)?;
+            } else if kind.is_file() {
+                files.push(entry.path());
             }
         }
+        Ok(())
     }
-    let root = Path::new(dir);
-    let mut entries: Vec<(String, u64)> = Vec::new();
-    walk(root, root, &mut entries);
-    entries.sort();
+    let mut files = Vec::new();
+    walk(Path::new(dir), &mut files)?;
+    files.sort();
     let mut manifest = String::new();
-    for (p, sz) in &entries {
-        let _ = writeln!(manifest, "{p}:{sz}");
+    for file in files {
+        use std::io::Read;
+        let mut input = std::fs::File::open(&file)?;
+        let mut hash = FNV_OFFSET;
+        let mut buf = [0; 65536];
+        loop {
+            let n = input.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            hash = extend_hash(hash, &buf[..n]);
+        }
+        let _ = writeln!(manifest, "{file:?}:{hash}");
     }
-    fnv1a(manifest.as_bytes())
+    Ok(fnv1a(manifest.as_bytes()))
 }
 
 /// url change-signal: prefer ETag/Last-Modified, else a hash of the index body.
@@ -168,13 +174,18 @@ pub fn pkg_version(location: &str, lang: Option<&str>) -> Result<String, String>
         .ok_or_else(|| format!("no version in {url}"))
 }
 
+const FNV_OFFSET: u64 = 0xcbf29ce484222325;
+
 fn fnv1a(bytes: &[u8]) -> String {
-    let mut h: u64 = 0xcbf29ce484222325;
+    format!("{:016x}", extend_hash(FNV_OFFSET, bytes))
+}
+
+fn extend_hash(mut h: u64, bytes: &[u8]) -> u64 {
     for b in bytes {
         h ^= *b as u64;
         h = h.wrapping_mul(0x100000001b3);
     }
-    format!("{h:016x}")
+    h
 }
 
 type DynErr = Box<dyn std::error::Error>;
@@ -284,7 +295,10 @@ pub fn refresh(
                 .map(|d| d as i64)
                 .unwrap_or(DEFAULT_CADENCE_DAYS)
                 * 86400;
-            if !force && st.checked_at != 0 && now - st.checked_at < cadence {
+            let data_dir = root.join(&entry.data_dir);
+            let dest = data_dir.join(&recipe.output);
+            let can_skip = !force && dest.is_file();
+            if can_skip && st.checked_at != 0 && now - st.checked_at < cadence {
                 continue;
             }
 
@@ -310,7 +324,7 @@ pub fn refresh(
                         continue;
                     }
                 },
-                "local" => (local_hash(&recipe.location), None, None),
+                "local" => (local_hash(&recipe.location)?, None, None),
                 other => {
                     eprintln!(
                         "refresh: {} unknown kind '{other}' (skipped)",
@@ -320,14 +334,18 @@ pub fn refresh(
                 }
             };
 
+            let signal = if recipe.kind == "local" {
+                fnv1a(format!("{}:{recipe:?}:{signal}", entry.name).as_bytes())
+            } else {
+                signal
+            };
             st.checked_at = now;
             st.etag = etag.or_else(|| st.etag.take());
             st.last_modified = last_mod.or_else(|| st.last_modified.take());
-            if !force && st.revision.as_deref() == Some(signal.as_str()) {
+            if can_skip && st.revision.as_deref() == Some(signal.as_str()) {
                 continue;
             }
 
-            let data_dir = root.join(&entry.data_dir);
             if let Err(e) = std::fs::create_dir_all(&data_dir) {
                 eprintln!(
                     "refresh: {} cannot create {}: {e}",
@@ -336,7 +354,6 @@ pub fn refresh(
                 );
                 continue;
             }
-            let dest = data_dir.join(&recipe.output);
             let tmp = data_dir.join(format!(".{}.tmp", recipe.output));
             let old_count = count_lines(&dest);
 
@@ -482,9 +499,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("a.md"), "hello").unwrap();
-        let h1 = local_hash(&dir.to_string_lossy());
+        let h1 = local_hash(&dir.to_string_lossy()).unwrap();
         std::fs::write(dir.join("b.md"), "world").unwrap();
-        let h2 = local_hash(&dir.to_string_lossy());
+        let h2 = local_hash(&dir.to_string_lossy()).unwrap();
         assert_ne!(h1, h2);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -513,6 +530,7 @@ mod tests {
             display_name: "Demo".into(),
             description: String::new(),
             data_dir: "data".into(),
+            optional_until_ingested: false,
             jsonl_files: vec!["demo.jsonl".into()],
             category_prefix: None,
             origin_rules: vec![],

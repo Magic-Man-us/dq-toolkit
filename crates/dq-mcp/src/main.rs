@@ -30,6 +30,10 @@ find-references; `grep_source`/`ast_query` are regex and tree-sitter search over
 result carries a `note` when a queried source is stale — relay it.";
 
 fn main() {
+    if std::env::args_os().skip(1).eq(["--version"]) {
+        println!("{} {}", env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if std::env::var_os("DQ_MCP_PROFILE").is_some() && !tools::reader_mode() {
         eprintln!("dq-mcp: unsupported DQ_MCP_PROFILE");
         std::process::exit(2);

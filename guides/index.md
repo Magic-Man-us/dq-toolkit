@@ -1,6 +1,6 @@
 # Index and storage
 
-[Overview](../README.md) · [Search commands](cli.md) · [Feedback storage](mcp.md#local-storage)
+[Overview](../README.md) · [Search commands](cli.md) · [Feedback storage](mcp.md#local-storage) · [Managed deployments](managed.md)
 
 ## What gets indexed
 

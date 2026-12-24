@@ -12,6 +12,10 @@ mod tree;
 mod worker;
 
 fn main() {
+    if std::env::args_os().skip(1).eq(["--version"]) {
+        println!("{} {}", env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let all_args: Vec<String> = std::env::args().skip(1).collect();
 
     if all_args.iter().any(|a| a == "--quiet" || a == "-q") {

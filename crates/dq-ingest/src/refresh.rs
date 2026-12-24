@@ -246,7 +246,6 @@ fn ingest_recipe(recipe: &IngestRecipe, set_name: &str, tmp: &Path) -> Result<us
         "pkg" => pkg::run_pkg(
             &recipe.location,
             recipe.lang.as_deref(),
-            set_name,
             site,
             base_url,
         )?,

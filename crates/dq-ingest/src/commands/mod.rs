@@ -1,3 +1,4 @@
+mod go;
 pub(crate) mod ingest;
 pub(crate) mod normalize;
 pub(crate) mod pkg;

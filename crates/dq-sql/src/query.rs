@@ -304,31 +304,76 @@ pub fn manifest(conn: &Connection) -> rusqlite::Result<Vec<RepoInfo>> {
     rows.collect()
 }
 
-/// List entries from the `sources` registry, optionally filtered by kind ('doc'|'code').
-/// Reads the table directly (not the code-only `repos` view) so doc sets are visible.
-pub fn sources(conn: &Connection, kind: Option<&str>) -> rusqlite::Result<Vec<RepoInfo>> {
-    let map = |r: &rusqlite::Row| -> rusqlite::Result<RepoInfo> {
-        Ok(RepoInfo {
-            repo: r.get(0)?,
-            symbol_count: r.get(1)?,
-        })
+#[derive(Debug, serde::Serialize, serde::Deserialize, Default)]
+pub struct Freshness {
+    pub status: String,
+    pub verified_at: Option<i64>,
+    pub stale_after_seconds: Option<i64>,
+    pub applied_seq: Option<i64>,
+    #[serde(flatten)]
+    details: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct SourceInfo {
+    pub repo: String,
+    #[serde(rename = "symbols")]
+    pub symbol_count: i64,
+    pub kind: String,
+    pub indexed_at: i64,
+    pub freshness: Option<Freshness>,
+}
+
+const SOURCE_QUERY: &str = "SELECT name, record_count, kind, indexed_at,
+    json_extract(meta, '$.dq_freshness'), json_extract(meta, '$.dq_sync.seq')
+    FROM sources";
+
+fn source_info(row: &rusqlite::Row) -> rusqlite::Result<SourceInfo> {
+    let raw: Option<String> = row.get(4)?;
+    let seq: Option<i64> = row.get(5)?;
+    let freshness = if raw.is_some() || seq.is_some() {
+        let mut f: Freshness = raw
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_else(|| Freshness {
+                status: if raw.is_some() {
+                    "unknown"
+                } else {
+                    "never_checked"
+                }
+                .into(),
+                ..Default::default()
+            });
+        f.applied_seq = seq;
+        // An idle or failed scheduler cannot keep reporting "current" forever.
+        if f.status == "current" {
+            f.status = match (f.verified_at, f.stale_after_seconds) {
+                (None, _) => "never_checked",
+                (Some(at), Some(ttl)) if now_secs().saturating_sub(at) >= ttl => "stale",
+                _ => "current",
+            }
+            .into();
+        }
+        Some(f)
+    } else {
+        None
     };
-    match kind {
-        Some(k) => {
-            let mut s = conn.prepare(
-                "SELECT name, record_count FROM sources WHERE kind = ?1 ORDER BY record_count DESC, name",
-            )?;
-            let rows = s.query_map(params![k], map)?;
-            rows.collect()
-        }
-        None => {
-            let mut s = conn.prepare(
-                "SELECT name, record_count FROM sources ORDER BY record_count DESC, name",
-            )?;
-            let rows = s.query_map([], map)?;
-            rows.collect()
-        }
-    }
+    Ok(SourceInfo {
+        repo: row.get(0)?,
+        symbol_count: row.get(1)?,
+        kind: row.get(2)?,
+        indexed_at: row.get(3)?,
+        freshness,
+    })
+}
+
+/// Report upstream verification independently of the local index timestamp.
+pub fn sources(conn: &Connection, kind: Option<&str>) -> rusqlite::Result<Vec<SourceInfo>> {
+    let mut stmt = conn.prepare(&format!(
+        "{SOURCE_QUERY} WHERE ?1 IS NULL OR kind=?1 ORDER BY record_count DESC, name"
+    ))?;
+    let rows = stmt.query_map([kind], source_info)?;
+    rows.collect()
 }
 
 pub fn repo_roots(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
@@ -509,7 +554,6 @@ pub(crate) fn wants_vectors(mode: SearchMode, kind: Option<&str>) -> bool {
 /// it wants. Hybrid `total` is the larger of the lexical match count and the fused
 /// candidate count; vector `total` counts distinct eligible documents.
 #[allow(clippy::too_many_arguments)]
-#[cfg(test)]
 fn search_with(
     conn: &Connection,
     query: &str,
@@ -541,6 +585,7 @@ fn search_with(
 }
 
 mod hierarchy;
+pub(crate) mod pydantic;
 mod ranked;
 pub(crate) use ranked::Retrieval;
 
@@ -641,15 +686,46 @@ fn lexical_ids(
     rows.collect()
 }
 
-fn vector_filters<'a>(
-    site: Option<&'a str>,
-    category: Option<&'a str>,
-) -> Option<(Option<&'a str>, Option<&'a str>)> {
-    match site.and_then(crate::docs::pydantic_category) {
-        Some(alias) if category.is_some_and(|c| c != alias) => None,
-        Some(alias) => Some((Some("pydantic"), Some(alias))),
-        None => Some((site, category)),
+fn nearest(
+    conn: &Connection,
+    blob: &[u8],
+    site: Option<&str>,
+    category: Option<&str>,
+    k: usize,
+) -> rusqlite::Result<Vec<(i64, f64)>> {
+    let k = k.clamp(1, 4096) as i64;
+    let mut sql =
+        String::from("SELECT rowid,distance FROM symbols_vec WHERE embedding MATCH ? AND k = ?");
+    let mut binds: Vec<&dyn rusqlite::ToSql> = vec![&blob, &k];
+    let partition = pydantic::docs::search_partition(site);
+    if partition.is_some() {
+        sql.push_str(" AND repo = ?");
+        binds.push(&partition);
     }
+    let predicate = site.and_then(pydantic::docs::predicate);
+    if category.is_some() || predicate.is_some() {
+        sql.push_str(" AND rowid IN (SELECT s.id FROM symbols s");
+        if predicate.is_some() {
+            sql.push_str(" INDEXED BY symbols_repo");
+        }
+        sql.push_str(" WHERE s.kind='doc'");
+        if let Some(condition) = predicate {
+            sql.push_str(" AND ");
+            sql.push_str(condition);
+        } else if partition.is_some() {
+            sql.push_str(" AND s.repo = ?");
+            binds.push(&partition);
+        }
+        if category.is_some() {
+            sql.push_str(" AND s.category = ?");
+            binds.push(&category);
+        }
+        sql.push(')');
+    }
+    sql.push_str(" ORDER BY distance");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(binds.as_slice(), |row| Ok((row.get(0)?, row.get(1)?)))?;
+    rows.collect()
 }
 
 /// A pure vector page needs every matching identity for an exact total.
@@ -663,15 +739,18 @@ fn vector_page(
     offset: usize,
     limit: usize,
 ) -> rusqlite::Result<(Vec<i64>, i64)> {
-    let Some((site, category)) = vector_filters(site, category) else {
-        return Ok((Vec::new(), 0));
-    };
-    let mut stmt = conn.prepare(
+    let mut sql = String::from(
         "SELECT s.id,s.url FROM symbols_vec v JOIN symbols s ON s.id=v.rowid
-         WHERE s.kind='doc' AND (?1 IS NULL OR s.repo=?1) AND (?2 IS NULL OR s.category=?2)
-         ORDER BY vec_distance_cosine(v.embedding,?3),s.id",
-    )?;
-    let mut rows = stmt.query(params![site, category, crate::vectors::to_blob(query)])?;
+         WHERE s.kind='doc' AND (?1 IS NULL OR s.repo=?1) AND (?2 IS NULL OR s.category=?2)",
+    );
+    if let Some(condition) = site.and_then(pydantic::docs::predicate) {
+        sql.push_str(" AND ");
+        sql.push_str(condition);
+    }
+    sql.push_str(" ORDER BY vec_distance_cosine(v.embedding,?3),s.id");
+    let partition = pydantic::docs::search_partition(site);
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(params![partition, category, crate::vectors::to_blob(query)])?;
     crate::vectors::distinct_page(&mut rows, offset, limit)
 }
 
@@ -687,13 +766,10 @@ fn vector_ids(
     if kind == Some("code") {
         return Ok(Vec::new());
     }
-    let Some((site, category)) = vector_filters(site, category) else {
-        return Ok(Vec::new());
-    };
-    let ids = crate::vectors::knn_filtered(conn, qv, site, category, n)?;
+    let ids = nearest(conn, &crate::vectors::to_blob(qv), site, category, n)?;
     let mut stmt = conn.prepare("SELECT url FROM symbols WHERE id=?")?;
     ids.into_iter()
-        .map(|id| stmt.query_row([id], |r| Ok(Candidate { id, url: r.get(0)? })))
+        .map(|(id, _)| stmt.query_row([id], |r| Ok(Candidate { id, url: r.get(0)? })))
         .collect()
 }
 
@@ -782,11 +858,10 @@ fn push_filters(
 ) {
     if let Some(st) = site {
         binds.push(Box::new(st.to_string()));
-        if let Some(alias) = crate::docs::pydantic_category(st).filter(|_| kind != Some("code")) {
-            sql.push_str(
-                " AND (s.repo = ? OR (s.kind = 'doc' AND s.repo = 'pydantic' AND s.category = ?))",
-            );
-            binds.push(Box::new(alias));
+        if let Some(predicate) = pydantic::docs::predicate(st).filter(|_| kind != Some("code")) {
+            sql.push_str(" AND (s.repo = ? OR (s.kind = 'doc' AND (");
+            sql.push_str(predicate);
+            sql.push_str(")))");
         } else {
             sql.push_str(" AND s.repo = ?");
         }
@@ -885,49 +960,43 @@ fn run_fts(
 /// Days after which a source's index is old enough to recommend refreshing.
 const STALE_AFTER_SECS: i64 = 30 * 86400;
 
-/// A one-line, recommend-only freshness note when any of `repos` was last indexed
-/// more than `STALE_AFTER_SECS` ago. Age-based only (no upstream check) — it knows
-/// "old", not "provably behind" — and returns None when everything is recent or
-/// the source is unknown. Cheap: one `indexed_at` read per distinct repo.
-pub fn freshness_note(conn: &Connection, repos: &[String]) -> Option<String> {
-    if repos.is_empty() {
-        return None;
-    }
-    let now = std::time::SystemTime::now()
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let mut seen = std::collections::BTreeSet::new();
-    let mut stale: Vec<(String, i64)> = Vec::new();
-    for repo in repos {
-        if !seen.insert(repo.as_str()) {
+        .unwrap_or(0)
+}
+
+/// Local-only lookup, shared by CLI and MCP. Fall back to index age only for
+/// sources with no sync state, which says nothing about upstream verification.
+pub fn freshness_note(conn: &Connection, repos: &[String]) -> Option<String> {
+    let mut stmt = conn
+        .prepare(&format!("{SOURCE_QUERY} WHERE name=?1"))
+        .ok()?;
+    let mut notes = Vec::new();
+    let now = now_secs();
+    for repo in repos.iter().collect::<std::collections::BTreeSet<_>>() {
+        let Ok(source) = stmt.query_row([repo], source_info) else {
             continue;
-        }
-        let at: Option<i64> = conn
-            .query_row(
-                "SELECT indexed_at FROM sources WHERE name = ?1",
-                params![repo],
-                |r| r.get(0),
-            )
-            .ok();
-        if let Some(at) = at {
-            if now - at > STALE_AFTER_SECS {
-                stale.push((repo.clone(), (now - at) / 86400));
+        };
+        if let Some(f) = source.freshness {
+            if f.status != "current" {
+                let last = f
+                    .verified_at
+                    .map_or_else(|| "never".to_owned(), |at| at.to_string());
+                notes.push(format!("{repo} ({} / upstream verified: {last})", f.status));
+            }
+        } else {
+            let age = now.saturating_sub(source.indexed_at);
+            if age > STALE_AFTER_SECS {
+                notes.push(format!(
+                    "{repo} (indexed {}d ago, upstream unknown)",
+                    age / 86400
+                ));
             }
         }
     }
-    if stale.is_empty() {
-        return None;
-    }
-    stale.sort_by_key(|s| std::cmp::Reverse(s.1));
-    let listed = stale
-        .iter()
-        .map(|(name, days)| format!("{name} ({days}d ago)"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    Some(format!(
-        "note: dq index may be stale — {listed}; refresh with `dq-scan refresh && dq-sql index`"
-    ))
+    (!notes.is_empty()).then(|| format!("note: dq freshness: {}", notes.join(", ")))
 }
 
 #[cfg(test)]

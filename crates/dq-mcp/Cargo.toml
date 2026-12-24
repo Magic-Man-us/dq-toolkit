@@ -10,6 +10,7 @@ name = "dq-mcp"
 path = "src/main.rs"
 
 [dependencies]
+percent-encoding = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 dq-sql = { path = "../dq-sql" }

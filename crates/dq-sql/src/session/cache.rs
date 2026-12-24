@@ -19,6 +19,7 @@ struct Entry {
 pub(super) struct Cache {
     version: Option<i64>,
     entries: VecDeque<Entry>,
+    pub(super) cache_full: bool,
 }
 impl Cache {
     pub(super) fn refresh(&mut self, index: &Connection) -> Result<()> {
@@ -44,7 +45,7 @@ impl Cache {
 
     pub(super) fn insert(&mut self, request: &Search, page: &Page) {
         if request.task.is_some()
-            || request.full
+            || (request.full && !self.cache_full)
             || request.query.len() > 2048
             || serde_json::to_vec(&(request, &page.hits))
                 .map_or(true, |bytes| bytes.len() > MAX_ENTRY_BYTES)
@@ -77,6 +78,7 @@ mod tests {
             total: 0,
             mode: SearchMode::Lexical,
             note: None,
+            cached: false,
         }
     }
 

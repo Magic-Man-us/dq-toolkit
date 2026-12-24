@@ -1,0 +1,113 @@
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+
+#[test]
+fn stdio_reads_commits_and_recovers_from_errors_without_a_cli_binary() {
+    let dir = std::env::temp_dir().join(format!("dq-reader-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let path = dir.join("dq/code.db");
+    let mut server = Command::new(env!("CARGO_BIN_EXE_dq-mcp"))
+        .env("XDG_DATA_HOME", &dir)
+        .env("DQ_MCP_PROFILE", "reader")
+        .env("DQ_DQ_SQL_BIN", dir.join("no-such-program"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let mut input = server.stdin.take().unwrap();
+        let mut output = BufReader::new(server.stdout.take().unwrap());
+        let last_hit = std::cell::Cell::new(false);
+        let mut call = |name: &str, args: Value| {
+            let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}});
+            writeln!(input, "{request}").unwrap();
+            let mut line = String::new();
+            output.read_line(&mut line).unwrap();
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+            if reply["result"]["isError"] == true {
+                Err(text.to_string())
+            } else {
+                if matches!(name, "search_index" | "get_record" | "get_records") {
+                    assert!(reply["result"]["_meta"]["dq_worker_us"].is_number());
+                    if name == "search_index" {
+                        last_hit.set(reply["result"]["_meta"]["dq_cache_hit"].as_bool().unwrap());
+                    }
+                }
+                Ok(serde_json::from_str::<Value>(text).unwrap())
+            }
+        };
+        assert!(call("list_repos", json!({})).is_err());
+        assert!(!path.exists());
+        let db = dq_sql::db::open(&path).unwrap();
+        assert_eq!(call("list_repos", json!({})).unwrap()["results"], json!([]));
+        db.execute_batch("INSERT INTO sources(name,kind,record_count,meta) VALUES('widget','code',1,'{\"dq_freshness\":{\"status\":\"stale\"}}');
+                          INSERT INTO symbols(repo,path,signature,body,url) VALUES('widget','src/lib.rs','fn alpha()','one','src/lib.rs#L1-L2')").unwrap();
+        let read = json!({"url":"src/lib.rs#L1-L2"});
+        let first = call("get_record", read.clone()).unwrap();
+        assert_eq!(first["results"][0]["body"], "one");
+        assert!(first["note"].as_str().unwrap().contains("widget (stale"));
+        assert!(call("grep_source", json!({"pattern":"["})).is_err());
+        db.execute_batch("UPDATE symbols SET body='two';").unwrap();
+        let next = call("get_record", read).unwrap();
+        assert_eq!(next["results"][0]["body"], "two");
+        assert_eq!(
+            call("list_repos", json!({})).unwrap()["results"][0]["repo"],
+            "widget"
+        );
+        // The same file handle can appear in multiple repos. The first URL match
+        // must never supply another repo's text to a ranked search result.
+        let url = "src/lib.rs#L1-L2";
+        let long = format!("🦀éAlpha {}", "detail ".repeat(700));
+        db.execute("INSERT INTO symbols(repo,path,signature,body,url) VALUES('second','src/lib.rs','fn special()',?1,?2)",[long.as_str(),url]).unwrap();
+        let full = json!({"query":"special","site":"second","mode":"lexical","full":true});
+        let first = call("search_index", full.clone()).unwrap();
+        assert!(!last_hit.get());
+        assert_eq!(first["results"][0]["body"], long);
+        assert_eq!(first["results"][0]["truncated"], false);
+        assert_eq!(first, call("search_index", full.clone()).unwrap());
+        assert!(last_hit.get());
+        let mut preview = full.clone();
+        preview["full"] = json!(false);
+        let hit = call("search_index", preview).unwrap();
+        assert!(!last_hit.get());
+        assert!(hit["results"][0].get("body").is_none());
+        assert_eq!(hit["results"][0]["truncated"], true);
+        let mut capped = full.clone();
+        capped["max_chars"] = json!(2);
+        let hit = call("search_index", capped).unwrap();
+        assert_eq!(hit["results"][0]["truncated"], true);
+        assert_eq!(hit["results"][0]["body"], "🦀é\n…[truncated to 2 chars]");
+        let batch = call(
+            "get_records",
+            json!({"urls":[url,"missing",url],"max_chars":2}),
+        )
+        .unwrap();
+        let rows = batch["results"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(&rows[..2], &rows[2..]);
+        assert_eq!(rows[1]["body"], hit["results"][0]["body"]);
+        assert!(batch["note"].as_str().unwrap().contains("widget (stale"));
+        db.execute_batch("UPDATE symbols SET body='updated' WHERE repo='second'")
+            .unwrap();
+        let changed = call("search_index", full.clone()).unwrap();
+        assert!(!last_hit.get());
+        assert_eq!(changed["results"][0]["snippet"], "updated");
+        assert!(changed["results"][0].get("body").is_none());
+        assert_eq!(call("search_index", full.clone()).unwrap(), changed);
+        assert!(last_hit.get());
+        #[cfg(unix)]
+        {
+            drop(db);
+            std::fs::rename(dir.join("dq"), dir.join("previous")).unwrap();
+            let _replacement = dq_sql::db::open(&path).unwrap();
+            assert_eq!(call("search_index", full).unwrap()["results"], json!([]));
+            assert!(!last_hit.get());
+            assert_eq!(call("list_repos", json!({})).unwrap()["results"], json!([]));
+        }
+    }
+    assert!(!dir.join("dq/feedback.db").exists());
+    assert!(server.wait().unwrap().success());
+    std::fs::remove_dir_all(dir).unwrap();
+}

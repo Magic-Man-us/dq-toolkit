@@ -42,6 +42,13 @@ fn main() {
         "refs" => cmd_refs(&args[1..], json),
         op @ ("get-citations" | "resolve-records" | "annotate-records" | "recall-records"
         | "scan-index") => checked(feedback::run(op, &args[1..])),
+        op @ ("pydantic" | "scan-pydantic") => {
+            let mut session = session::Session::default();
+            println!(
+                "{}",
+                checked(session.pydantic(&args[1..], op == "scan-pydantic"))
+            );
+        }
         "search" => cmd_search(&args[1..], json),
         "get" => cmd_get(&args[1..], json),
         "fetch" => cmd_fetch(&args[1..], json),
@@ -837,6 +844,8 @@ fn cmd_schema(json: bool) {
 fn usage() {
     eprintln!("dq-sql — SQLite-backed code + docs index (reads ~/.local/share/dq/code.db)");
     eprintln!();
+    eprintln!("  dq-sql pydantic <query> [--scope name] [--mode auto|exact|hybrid|lexical|vector] [--related 0..12]  JSON lookup");
+    eprintln!("  dq-sql scan-pydantic [--scope name] [--max-bytes n] [--follow n] -- <query> ...  Bounded JSON checks");
     eprintln!("  dq-sql index [--root <dir>] [--repo <dir>]  Index the clone cache (default), or one working-tree repo (--repo, always rescans)");
     eprintln!("  dq-sql embed --projection  Apply a JSON array of page updates and checkpoints from stdin");
     eprintln!("  dq-sql index --cached-repo <dir>  Rescan a single cached checkout at HEAD");

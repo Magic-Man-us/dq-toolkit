@@ -319,6 +319,7 @@ name = "dq-mcp"
 version = "0.2.0-rc.3"
 dependencies = [
  "dq-sql",
+ "percent-encoding",
  "serde",
  "serde_json",
 ]

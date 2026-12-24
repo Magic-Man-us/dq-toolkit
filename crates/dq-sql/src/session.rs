@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use std::{fs, path::Path};
 
 mod cache;
+mod reads;
 use cache::Cache;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -38,6 +39,7 @@ pub struct Page {
     pub total: i64,
     pub mode: SearchMode,
     pub note: Option<String>,
+    cached: bool,
 }
 
 impl Page {
@@ -120,6 +122,7 @@ impl Search {
             total,
             mode: used,
             note: None,
+            cached: false,
         })
     }
 }
@@ -134,11 +137,7 @@ impl Model {
         site: Option<&str>,
         kind: Option<&str>,
     ) -> Option<&vectors::Embedder> {
-        let partition = if site.and_then(crate::docs::pydantic_category).is_some() {
-            Some("pydantic")
-        } else {
-            site
-        };
+        let partition = query::pydantic::docs::search_partition(site);
         if !query::wants_vectors(mode, kind) || !vectors::has_vectors(index, partition) {
             return None;
         }
@@ -175,6 +174,7 @@ impl Locators {
 
 struct Store {
     index: Connection,
+    directory: fs::Metadata,
     identity: fs::Metadata,
     cache: Cache,
 }
@@ -196,6 +196,7 @@ pub struct Session {
     locators: Option<Locators>,
     store: Option<Store>,
     model: Model,
+    cache_hit: bool,
 }
 
 impl Session {
@@ -208,7 +209,13 @@ impl Session {
         {
             return Ok(());
         }
-        if self.store.is_some()
+        // An atomic directory swap carries its own WAL and shared memory.
+        // A file-only swap in the same directory can leave the old WAL behind.
+        let parent = path.parent().ok_or("missing index directory")?;
+        if self
+            .store
+            .as_ref()
+            .is_some_and(|store| same_file(&store.directory, parent))
             && fs::metadata(path.with_extension("db-wal")).is_ok_and(|f| f.len() > 0)
         {
             return Err("index replaced with an active SQLite WAL. Close writers and install a checkpointed database before restarting DQ".into());
@@ -219,6 +226,7 @@ impl Session {
             fs::metadata(&path).map_err(|_| "local index unavailable. Run dq-sql rebuild first")?;
         let index = crate::db::open_reader(&path)?;
         self.store = Some(Store {
+            directory: fs::metadata(parent)?,
             index,
             identity,
             cache: Cache::default(),
@@ -226,7 +234,25 @@ impl Session {
         Ok(())
     }
 
+    /// Whether the most recent search used the session page cache.
+    pub fn cache_hit(&self) -> bool {
+        self.cache_hit
+    }
+
+    /// Query the index without opening a local feedback database.
+    pub fn search_read_only(&mut self, request: &Search) -> Result<Value> {
+        if request.task.is_some() {
+            return Err("feedback tasks are unavailable in reader mode".into());
+        }
+        self.search_inner(request, false)
+    }
+
+    /// Run a standalone search and register its record locators.
     pub fn search(&mut self, request: &Search) -> Result<Value> {
+        self.search_inner(request, true)
+    }
+
+    fn search_inner(&mut self, request: &Search, register: bool) -> Result<Value> {
         let mode = request.mode()?;
         self.connect()?;
         let store = self.store.as_mut().unwrap();
@@ -237,11 +263,19 @@ impl Session {
             Some(&mut self.locators),
             request,
             mode,
-            true,
+            register,
         )?;
+        self.cache_hit = page.cached;
         let mut out = page.json();
         out["note"] = json!(page.note);
         Ok(out)
+    }
+
+    /// Run a scoped lookup or batch using the session's existing index and model.
+    pub fn pydantic(&mut self, args: &[String], batch: bool) -> Result<Value> {
+        self.connect()?;
+        let tx = self.store.as_ref().unwrap().index.unchecked_transaction()?;
+        query::pydantic::run(&tx, &mut self.model, args, batch)
     }
 
     pub fn scan(&mut self, scan: crate::scan::Scan) -> Result<Value> {
@@ -281,9 +315,13 @@ fn execute(
     let index = conn.unchecked_transaction()?;
     let db = request.task.as_ref().map(|_| records::open()).transpose()?;
     if let Some(c) = cache.as_mut() {
+        // Standalone sessions exclude full bodies. A dedicated reader caches
+        // small repeated full-page requests under the same size and TTL limits.
+        c.cache_full = !register;
         c.refresh(&index)?;
     }
-    let mut page = if let Some(hit) = cache.as_ref().and_then(|c| c.lookup(request)) {
+    let mut page = if let Some(mut hit) = cache.as_ref().and_then(|c| c.lookup(request)) {
+        hit.cached = true;
         hit
     } else {
         let page = request.run(&index, model, mode, db.as_ref())?;

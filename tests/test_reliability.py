@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from urllib.parse import quote
 
 
 class Reliability(unittest.TestCase):
@@ -201,6 +202,85 @@ class Reliability(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("DQ_SYNC_ROOT", result.stderr)
         self.assertFalse(self.sources("code"))
+
+    def test_mcp_reader(self) -> None:
+        """Read scoped sections and freshness without feedback writes."""
+        self.call("dq-sql", "index", "--repo", self.repo)
+        url = "https://pydantic.dev/docs/ai/graph/intro/#widget"
+        with closing(sqlite3.connect(self.db)) as db, db:
+            db.execute(
+                "INSERT INTO sources(name,kind,record_count,meta) "
+                "VALUES('pydantic','doc',1,?)",
+                (json.dumps({"dq_freshness": {"status": "stale"}}),),
+            )
+            db.execute(
+                "INSERT INTO symbols(repo,path,lang,signature,body,url,"
+                "kind,category,heading_level) VALUES('pydantic',"
+                "'docs/ai/graph/intro','doc','Widget','Fruit tree',?,"
+                "'doc','ai',1)",
+                (url,),
+            )
+
+        self.env["DQ_MCP_PROFILE"] = "reader"
+        self.env["DQ_DQ_SQL_BIN"] = str(self.root / "missing")
+
+        def tool(name: str, **args: object) -> tuple[str, dict]:
+            return "tools/call", {"name": name, "arguments": args}
+
+        def resource(route: str) -> tuple[str, dict]:
+            return "resources/read", {"uri": "dq://index/" + route}
+
+        requests = [
+            ("initialize", {}),
+            ("tools/list", {}),
+            tool("search_pydantic", query="Widget", scope="graph"),
+            tool("scan_pydantic", queries=["Widget", "Widget"]),
+            tool("annotate_records"),
+            resource("docs"),
+            resource("code"),
+            resource("pydantic"),
+            resource("pydantic/Widget"),
+            resource("definition/quince"),
+            resource("docs/pydantic/Fruit"),
+            resource("record/" + quote(url, safe="")),
+        ]
+        lines = [
+            json.dumps(dict(jsonrpc="2.0", id=i, method=method, params=params))
+            for i, (method, params) in enumerate(requests)
+        ]
+        output = subprocess.run(
+            ["dq-mcp"],
+            input="\n".join(lines) + "\n",
+            capture_output=True,
+            check=True,
+            text=True,
+            env=self.env,
+            cwd=self.root,
+            timeout=20,
+        )
+        replies = [json.loads(s)["result"] for s in output.stdout.splitlines()]
+        self.assertEqual(len(replies), len(requests))
+        self.assertIn("resources", replies[0]["capabilities"])
+        names = {t["name"] for t in replies[1]["tools"]}
+        self.assertEqual(len(names), 14)
+        self.assertNotIn("annotate_records", names)
+        lookup = json.loads(replies[2]["content"][0]["text"])
+        self.assertEqual(lookup["results"][0]["url"], url)
+        self.assertIn("stale", lookup["note"])
+        scan = json.loads(replies[3]["content"][0]["text"])
+        self.assertEqual([c["hit"] for c in scan["checks"]], [0, 0])
+        self.assertTrue(replies[4]["isError"])
+        docs, code, tree, hit, symbol, search, record = [
+            json.loads(reply["contents"][0]["text"]) for reply in replies[5:]
+        ]
+        self.assertEqual(docs["results"][0]["freshness"]["status"], "stale")
+        self.assertEqual(code["results"][0]["repo"], "example")
+        self.assertIn("branches", tree)
+        self.assertEqual(hit["results"][0]["url"], url)
+        self.assertEqual(symbol["results"][0]["name"], "quince")
+        self.assertIn("resource_uri", search["results"][0])
+        self.assertEqual(record["results"][0]["body"], "Fruit tree")
+        self.assertFalse(self.db.with_name("feedback.db").exists())
 
     def test_locked_index(self) -> None:
         """A temporary lock should preserve the index inode and contents."""

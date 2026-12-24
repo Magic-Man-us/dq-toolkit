@@ -1,10 +1,10 @@
 //! One search session per MCP stdio process. No background worker or network access.
 use crate::{
-    db_path,
     query::{self, SearchHit, SearchMode},
     records::{self, Result},
     vectors,
 };
+use dq_engine::paths::db_path;
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

@@ -1,5 +1,5 @@
+use dq_engine::paths::db_path;
 use dq_sql::{
-    db_path,
     records::{self, Result},
     vectors,
 };

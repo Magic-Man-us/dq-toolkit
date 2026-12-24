@@ -292,7 +292,7 @@ dependencies = [
 
 [[package]]
 name = "dq-engine"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.3"
 dependencies = [
  "regex",
  "reqwest",
@@ -304,7 +304,7 @@ dependencies = [
 
 [[package]]
 name = "dq-ingest"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.3"
 dependencies = [
  "dq-engine",
  "regex",
@@ -316,7 +316,7 @@ dependencies = [
 
 [[package]]
 name = "dq-mcp"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.3"
 dependencies = [
  "dq-sql",
  "serde",
@@ -325,7 +325,7 @@ dependencies = [
 
 [[package]]
 name = "dq-scan"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.3"
 dependencies = [
  "dq-engine",
  "regex",
@@ -342,7 +342,7 @@ dependencies = [
 
 [[package]]
 name = "dq-sql"
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.3"
 dependencies = [
  "dq-engine",
  "dq-scan",

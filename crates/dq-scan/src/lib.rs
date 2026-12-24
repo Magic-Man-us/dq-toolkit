@@ -1,21 +1,22 @@
-pub mod datadir;
-pub mod extract;
-pub mod extract_go;
-pub mod extract_rust;
-pub mod extract_ts;
+//! Extract source symbols and references, build repository shards and sync checkouts.
+mod extract;
+mod extract_go;
+mod extract_rust;
+mod extract_ts;
 pub mod navindex;
 pub mod rawsearch;
-pub mod refs;
-pub mod schema;
+mod refs;
+mod schema;
 pub mod shard;
-pub mod slice;
+mod slice;
 pub mod sync;
-pub mod tsutil;
-pub mod walk;
+mod tsutil;
+mod walk;
 
 use std::path::Path;
 
-pub fn is_github_remote(remote: Option<&str>) -> bool {
+#[cfg(test)]
+fn is_github_remote(remote: Option<&str>) -> bool {
     let Some(r) = remote else { return false };
     let after_scheme = r.split("://").last().unwrap_or(r);
     let host_part = match after_scheme.split_once(':') {
@@ -27,19 +28,22 @@ pub fn is_github_remote(remote: Option<&str>) -> bool {
     host == "github.com" || host.ends_with(".github.com")
 }
 
-pub fn default_workers() -> usize {
+fn default_workers() -> usize {
     let cores = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4);
     // Background SessionStart work sets DQ_MAX_THREADS to stay off the user's cores; a
     // user-initiated run leaves it unset and uses every core.
-    match std::env::var("DQ_MAX_THREADS").ok().and_then(|v| v.parse::<usize>().ok()) {
+    match std::env::var("DQ_MAX_THREADS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
         Some(cap) if cap >= 1 => cap.min(cores),
         _ => cores,
     }
 }
 
-pub fn par_each<T, F>(items: &[T], workers: usize, f: F)
+fn par_each<T, F>(items: &[T], workers: usize, f: F)
 where
     T: Sync,
     F: Fn(&T) + Sync,
@@ -64,7 +68,7 @@ where
     });
 }
 
-pub fn git_remote_of(root: &Path) -> Option<String> {
+fn git_remote_of(root: &Path) -> Option<String> {
     // A linked worktree or submodule stores `.git` as a FILE (`gitdir: ...`)
     // rather than a directory, so `.git/config` won't resolve here and the repo
     // stays in the local view only. Normal clones have a real `.git/config`.

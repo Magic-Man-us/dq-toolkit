@@ -15,10 +15,7 @@ const MAX_WALK_DEPTH: usize = 20;
 const MAX_RETRIES: u32 = 3;
 const GIT_TIMEOUT_SECS: &str = "120";
 
-/// The SSRF-guarded HTTP client, body cap, and URL validator now live in `dq-engine`
-/// so the query-side `fetch` op shares the exact same outbound guard. Re-exported so
-/// this module's call sites (`crate::source::*`) stay unchanged.
-pub use dq_engine::fetch::{http_client, read_capped, validate_outbound_url};
+use dq_engine::fetch::{http_client, read_capped, validate_outbound_url};
 
 pub fn fetch_url(url: &str) -> Result<String, String> {
     validate_outbound_url(url)?;
@@ -219,7 +216,12 @@ fn clone_cmd(branch: Option<&str>) -> Command {
 /// Blobless, sparse shallow clone that checks out only `docs_path` — the bytes we
 /// actually ingest. Errs (so the caller falls back to a full clone) if the clone,
 /// the sparse-checkout, or the resulting path is missing.
-fn sparse_clone(url: &str, branch: Option<&str>, docs_path: &str, tmp: &Path) -> Result<(), String> {
+fn sparse_clone(
+    url: &str,
+    branch: Option<&str>,
+    docs_path: &str,
+    tmp: &Path,
+) -> Result<(), String> {
     let mut cmd = clone_cmd(branch);
     cmd.args(["--filter=blob:none", "--sparse"]);
     // `--` ends option parsing so an attacker-controlled `url` can't be read as a flag.
@@ -237,7 +239,9 @@ fn sparse_clone(url: &str, branch: Option<&str>, docs_path: &str, tmp: &Path) ->
         return Err(String::from_utf8_lossy(&sc.stderr).trim().to_string());
     }
     if !tmp.join(docs_path).is_dir() {
-        return Err(format!("docs path '{docs_path}' absent after sparse checkout"));
+        return Err(format!(
+            "docs path '{docs_path}' absent after sparse checkout"
+        ));
     }
     Ok(())
 }
@@ -328,7 +332,10 @@ mod doc_url_tests {
             .iter()
             .filter_map(|p| p.file_name().and_then(|n| n.to_str()).map(String::from))
             .collect();
-        assert!(names.contains(&"real.md".to_string()), "real file is ingested");
+        assert!(
+            names.contains(&"real.md".to_string()),
+            "real file is ingested"
+        );
         assert!(
             !names.contains(&"leak.md".to_string()),
             "symlink to an outside target must be skipped, not followed"
@@ -342,7 +349,12 @@ mod doc_url_tests {
         let base = Path::new("/repo");
         let pat = vec!["changelog".to_string()];
         // Root CHANGELOG.md, nested file, and a changelog/ dir component — any casing.
-        for p in ["/repo/CHANGELOG.md", "/repo/docs/CHANGELOG.rst", "/repo/changelog/migration_20.html", "/repo/doc/build/Changelog/index.rst"] {
+        for p in [
+            "/repo/CHANGELOG.md",
+            "/repo/docs/CHANGELOG.rst",
+            "/repo/changelog/migration_20.html",
+            "/repo/doc/build/Changelog/index.rst",
+        ] {
             assert!(is_excluded(Path::new(p), base, &pat), "should exclude {p}");
         }
         // A real doc that merely mentions the word elsewhere is kept.

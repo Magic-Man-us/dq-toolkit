@@ -26,9 +26,9 @@ pub(crate) fn active_model(conn: &Connection) -> rusqlite::Result<Option<String>
 
 /// The default embedding model: a static (lookup-table) model, so loading it is a
 /// file read and encoding a query is well under a millisecond.
-pub const DEFAULT_MODEL: &str = "minishlab/potion-base-8M";
+pub(crate) const DEFAULT_MODEL: &str = "minishlab/potion-base-8M";
 /// Output width of [`DEFAULT_MODEL`]. Must equal the `float[N]` in `db::SCHEMA`.
-pub const DIM: usize = 256;
+pub(crate) const DIM: usize = 256;
 /// Characters of a record's body that go into its embedding, after the signature.
 const BODY_CHARS: usize = 1500;
 
@@ -63,7 +63,7 @@ pub fn register(conn: &Connection) -> rusqlite::Result<()> {
 
 /// The model to embed with: `$DQ_EMBED_MODEL` (a Hugging Face repo id or a local
 /// model directory), else [`DEFAULT_MODEL`].
-pub fn model_id() -> String {
+pub(crate) fn model_id() -> String {
     std::env::var("DQ_EMBED_MODEL")
         .ok()
         .filter(|s| !s.trim().is_empty())
@@ -74,7 +74,7 @@ pub use crate::embedding::Embedder;
 
 /// The text a doc record is embedded from: its signature (title/heading), then the
 /// start of its body.
-pub fn doc_text(signature: &str, body: &str) -> String {
+pub(crate) fn doc_text(signature: &str, body: &str) -> String {
     let cut = body
         .char_indices()
         .nth(BODY_CHARS)
@@ -85,7 +85,7 @@ pub fn doc_text(signature: &str, body: &str) -> String {
 /// `embed_cache` key for `text` under `model`: 64-bit FNV-1a over both plus the text's
 /// byte length. A false hit needs a 64-bit collision between two texts of equal length
 /// under one model, which is negligible at doc-corpus sizes.
-pub fn cache_key(model: &str, text: &str) -> String {
+pub(crate) fn cache_key(model: &str, text: &str) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in model.bytes().chain([0u8]).chain(text.bytes()) {
         h ^= u64::from(b);
@@ -94,7 +94,7 @@ pub fn cache_key(model: &str, text: &str) -> String {
     format!("{h:016x}-{}", text.len())
 }
 
-pub fn to_blob(v: &[f32]) -> Vec<u8> {
+pub(crate) fn to_blob(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|f| f.to_le_bytes()).collect()
 }
 
@@ -232,7 +232,7 @@ pub fn sync(
 /// `symbols` indexes, then its vector by rowid: a `repo = ?` scan on vec0 itself has no
 /// index and costs tens of milliseconds. A sync embeds every doc row it can, so one
 /// row stands for its set.
-pub fn has_vectors(conn: &Connection, site: Option<&str>) -> bool {
+pub(crate) fn has_vectors(conn: &Connection, site: Option<&str>) -> bool {
     let site = if site.and_then(crate::docs::pydantic_category).is_some() {
         Some("pydantic")
     } else {
@@ -262,7 +262,7 @@ pub fn has_vectors(conn: &Connection, site: Option<&str>) -> bool {
 
 /// The `k` doc rows nearest `query` by cosine distance, nearest first, restricted to
 /// `site`'s partition when given.
-pub fn knn(
+pub(crate) fn knn(
     conn: &Connection,
     query: &[f32],
     site: Option<&str>,

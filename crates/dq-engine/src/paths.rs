@@ -37,7 +37,7 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// dq's cache root: `$XDG_CACHE_HOME/dq` or `~/.cache/dq`.
-pub fn cache_dir() -> PathBuf {
+fn cache_dir() -> PathBuf {
     base_from(std::env::var_os("XDG_CACHE_HOME"), ".cache").join("dq")
 }
 

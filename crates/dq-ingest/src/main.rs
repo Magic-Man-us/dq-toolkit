@@ -1,7 +1,6 @@
 mod audit;
 mod commands;
 pub(crate) mod common;
-pub(crate) mod html;
 pub(crate) mod mdx;
 mod parsers;
 mod refresh;

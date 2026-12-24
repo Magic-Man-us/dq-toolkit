@@ -89,7 +89,6 @@ deploy: plugin
 		rsync -a --delete bin/ $(CACHE_DIR)/bin/; \
 		rsync -a --delete config/ $(CACHE_DIR)/config/; \
 		rsync -a --delete hooks/ $(CACHE_DIR)/hooks/; \
-		rsync -a --delete scripts/ $(CACHE_DIR)/scripts/; \
 		rsync -a --delete skills/ $(CACHE_DIR)/skills/; \
 		rsync -a --delete agents/ $(CACHE_DIR)/agents/; \
 		rsync -a --delete .claude-plugin/ $(CACHE_DIR)/.claude-plugin/; \

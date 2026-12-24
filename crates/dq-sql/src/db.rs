@@ -123,7 +123,7 @@ CREATE VIEW IF NOT EXISTS v_repos AS
            datetime(indexed_at, 'unixepoch') AS indexed_at FROM repos;
 ";
 
-pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     crate::vectors::register(conn)?;
     conn.execute_batch(SCHEMA)
 }

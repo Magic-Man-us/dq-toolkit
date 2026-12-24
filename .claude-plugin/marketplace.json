@@ -5,13 +5,13 @@
     "name": "Magic-Man"
   },
   "metadata": {
-    "description": "Local code + documentation search for Claude Code."
+    "description": "Search local code and documentation in Claude Code."
   },
   "plugins": [
     {
       "name": "dq-toolkit",
       "source": "./",
-      "description": "Local code + documentation search for Claude Code — one SQLite (FTS5) store over your repos and library docs, queried through the dq MCP tools.",
+      "description": "Find definitions, trace references and cite library documentation from a local index.",
       "category": "productivity"
     }
   ]

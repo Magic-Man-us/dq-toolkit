@@ -506,7 +506,7 @@ pub fn wants_vectors(mode: SearchMode, kind: Option<&str>) -> bool {
 /// Search in `mode`. `query_vec` is the query's embedding; without one (no model, or no
 /// vectors stored) every mode degrades to lexical, so a caller can always pass the mode
 /// it wants. Hybrid `total` is the larger of the lexical match count and the fused
-/// candidate count; vector `total` is the candidate count.
+/// candidate count; vector `total` counts distinct eligible documents.
 #[allow(clippy::too_many_arguments)]
 pub fn search_with(
     conn: &Connection,
@@ -568,23 +568,25 @@ fn search_window(
         limit,
         output,
     } = window;
+    if mode == SearchMode::Vector {
+        let (page, total) = vector_page(conn, qv, site, category, offset, limit)?;
+        return Ok((hits_by_ids(conn, &page, query, output)?, total));
+    }
+
     let pool = POOL.max(offset.saturating_add(limit));
     let dense = vector_ids(conn, qv, site, kind, category, pool)?;
-    let (ranked, total): (Vec<Candidate>, i64) = if mode == SearchMode::Vector {
-        let deduped = rrf(&[(1.0, &dense)]);
-        let n = deduped.len() as i64;
-        (deduped, n)
-    } else {
-        let (lexical, lex_total) = match match_expr(conn, query, site, kind, category)? {
-            Some((expr, total)) => (lexical_ids(conn, &expr, site, kind, category, pool)?, total),
-            None => (Vec::new(), 0),
-        };
-        let fused = rrf(&[(LEXICAL_WEIGHT, &lexical), (1.0, &dense)]);
-        let n = (fused.len() as i64).max(lex_total);
-        (fused, n)
+    let (lexical, lex_total) = match match_expr(conn, query, site, kind, category)? {
+        Some((expr, total)) => (lexical_ids(conn, &expr, site, kind, category, pool)?, total),
+        None => (Vec::new(), 0),
     };
-    let ranked: Vec<i64> = ranked.into_iter().map(|c| c.id).collect();
-    let page: Vec<i64> = ranked.into_iter().skip(offset).take(limit).collect();
+    let fused = rrf(&[(LEXICAL_WEIGHT, &lexical), (1.0, &dense)]);
+    let total = (fused.len() as i64).max(lex_total);
+    let page: Vec<i64> = fused
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|c| c.id)
+        .collect();
     Ok((hits_by_ids(conn, &page, query, output)?, total))
 }
 
@@ -637,9 +639,54 @@ fn lexical_ids(
     rows.collect()
 }
 
-/// The `n` doc records nearest `qv`, nearest first, under the same filters as the
-/// lexical side. `site` narrows the KNN itself (vectors are partitioned by repo); a
-/// `category` filter is applied after it, so it can return fewer than `n`.
+fn vector_filters<'a>(
+    site: Option<&'a str>,
+    category: Option<&'a str>,
+) -> Option<(Option<&'a str>, Option<&'a str>)> {
+    match site.and_then(crate::docs::pydantic_category) {
+        Some(alias) if category.is_some_and(|c| c != alias) => None,
+        Some(alias) => Some((Some("pydantic"), Some(alias))),
+        None => Some((site, category)),
+    }
+}
+
+/// A pure vector page needs every matching identity for an exact total.
+/// Rank the filtered partition once, independent of page size and vec0's
+/// 4096-neighbor limit. The nearest row represents each repeated URL.
+fn vector_page(
+    conn: &Connection,
+    query: &[f32],
+    site: Option<&str>,
+    category: Option<&str>,
+    offset: usize,
+    limit: usize,
+) -> rusqlite::Result<(Vec<i64>, i64)> {
+    let Some((site, category)) = vector_filters(site, category) else {
+        return Ok((Vec::new(), 0));
+    };
+    let mut stmt = conn.prepare(
+        "SELECT s.id,s.url FROM symbols_vec v JOIN symbols s ON s.id=v.rowid
+         WHERE s.kind='doc' AND (?1 IS NULL OR s.repo=?1) AND (?2 IS NULL OR s.category=?2)
+         ORDER BY vec_distance_cosine(v.embedding,?3),s.id",
+    )?;
+    let mut rows = stmt.query(params![site, category, crate::vectors::to_blob(query)])?;
+    let mut seen = std::collections::HashSet::new();
+    let mut total = 0;
+    let mut page = Vec::new();
+    while let Some(row) = rows.next()? {
+        let url: String = row.get(1)?;
+        if !url.is_empty() && !seen.insert(url) {
+            continue;
+        }
+        if total >= offset && page.len() < limit {
+            page.push(row.get(0)?);
+        }
+        total += 1;
+    }
+    Ok((page, total as i64))
+}
+
+/// Retrieve nearest documents within the requested site and category.
 fn vector_ids(
     conn: &Connection,
     qv: &[f32],
@@ -651,28 +698,14 @@ fn vector_ids(
     if kind == Some("code") {
         return Ok(Vec::new());
     }
-    let (site, category) = match site.and_then(crate::docs::pydantic_category) {
-        Some(alias) if category.is_some_and(|c| c != alias) => return Ok(Vec::new()),
-        Some(alias) => (Some("pydantic"), Some(alias)),
-        None => (site, category),
+    let Some((site, category)) = vector_filters(site, category) else {
+        return Ok(Vec::new());
     };
-    let ids = crate::vectors::knn(conn, qv, site, n)?;
-    let mut stmt = conn.prepare("SELECT url, category FROM symbols WHERE id = ?")?;
-    let mut kept = Vec::with_capacity(ids.len());
-    for id in ids {
-        let row = stmt.query_row([id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
-        });
-        let (url, cat) = match row {
-            Ok(v) => v,
-            Err(rusqlite::Error::QueryReturnedNoRows) => continue,
-            Err(e) => return Err(e),
-        };
-        if category.is_none_or(|want| cat.as_deref() == Some(want)) {
-            kept.push(Candidate { id, url });
-        }
-    }
-    Ok(kept)
+    let ids = crate::vectors::knn_filtered(conn, qv, site, category, n)?;
+    let mut stmt = conn.prepare("SELECT url FROM symbols WHERE id=?")?;
+    ids.into_iter()
+        .map(|id| stmt.query_row([id], |r| Ok(Candidate { id, url: r.get(0)? })))
+        .collect()
 }
 
 /// Fuse best-first candidate lists by weighted reciprocal rank: each list adds

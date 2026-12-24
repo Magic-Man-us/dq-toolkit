@@ -104,6 +104,7 @@ pub fn module_to_records(
     for c in &module.classes {
         for b in &c.bases {
             edges.push(EdgeEntry {
+                path: rel_path.to_string(),
                 src_name: c.name.clone(),
                 dst_name: b.clone(),
                 kind: "inherits".into(),
@@ -111,6 +112,7 @@ pub fn module_to_records(
         }
         for meth in &c.methods {
             edges.push(EdgeEntry {
+                path: rel_path.to_string(),
                 src_name: c.name.clone(),
                 dst_name: format!("{}.{}", c.name, meth.name),
                 kind: "contains".into(),

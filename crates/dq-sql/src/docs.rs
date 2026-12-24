@@ -44,6 +44,11 @@ pub fn load_docsets(conn: &mut Connection, root: &Path) -> Result<usize, DynErr>
         .unwrap_or(0);
     let mut total = 0usize;
     let tx = conn.transaction()?;
+    let previous = {
+        let mut s = tx.prepare("SELECT DISTINCT repo FROM symbols WHERE kind='doc'")?;
+        let rows = s.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<std::collections::HashSet<_>>>()?
+    };
     tx.execute("DELETE FROM symbols WHERE kind='doc'", [])?;
     tx.execute("DELETE FROM sources WHERE kind='doc'", [])?;
     {
@@ -55,8 +60,16 @@ pub fn load_docsets(conn: &mut Connection, root: &Path) -> Result<usize, DynErr>
             let mut count = 0i64;
             for file in &set.jsonl_files {
                 let path = root.join(&set.data_dir).join(file);
-                let Ok(text) = std::fs::read_to_string(&path) else {
-                    continue;
+                let text = match std::fs::read_to_string(&path) {
+                    Ok(text) => text,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::NotFound
+                            && set.optional_until_ingested
+                            && !previous.contains(&set.name) =>
+                    {
+                        continue
+                    }
+                    Err(e) => return Err(format!("{}: {e}", path.display()).into()),
                 };
                 for line in text.lines() {
                     let line = line.trim();
@@ -86,6 +99,14 @@ pub fn load_docsets(conn: &mut Connection, root: &Path) -> Result<usize, DynErr>
                     ])?;
                     count += 1;
                 }
+            }
+            if count == 0 && previous.contains(&set.name) {
+                return Err(
+                    format!("refusing to empty previously populated set {}", set.name).into(),
+                );
+            }
+            if count == 0 && set.optional_until_ingested {
+                continue;
             }
             tx.execute(
                 "INSERT INTO sources(name, kind, origin_type, record_count, indexed_at)
@@ -231,10 +252,14 @@ jsonl_files = ["sample.jsonl"]
         load_docsets(&mut conn, &dir).unwrap();
 
         let b_symbols: i64 = conn
-            .query_row("SELECT count(*) FROM symbols WHERE repo='b'", [], |r| r.get(0))
+            .query_row("SELECT count(*) FROM symbols WHERE repo='b'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         let b_sources: i64 = conn
-            .query_row("SELECT count(*) FROM sources WHERE name='b'", [], |r| r.get(0))
+            .query_row("SELECT count(*) FROM sources WHERE name='b'", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         let b_fts: i64 = conn
             .query_row(

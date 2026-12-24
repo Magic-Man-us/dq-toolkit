@@ -1,5 +1,6 @@
 use dq_scan::shard::Shard;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::HashMap;
 use std::path::Path;
 
 pub fn lang_of_path(path: &str) -> String {
@@ -37,6 +38,13 @@ pub fn git_head(dir: &Path) -> Option<String> {
     }
 }
 
+fn failure(err: impl std::fmt::Display) -> rusqlite::Error {
+    rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_ERROR),
+        Some(err.to_string()),
+    )
+}
+
 pub fn index_shard(
     conn: &mut Connection,
     repo: &str,
@@ -44,11 +52,26 @@ pub fn index_shard(
     shard: &Shard,
 ) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
-    tx.execute("DELETE FROM symbols WHERE repo = ?1", params![repo])?;
+    let root = shard.root.display().to_string();
+    let conflict: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sources WHERE name=?1 AND (kind!='code' OR root IS NOT ?2))
+         OR EXISTS(SELECT 1 FROM symbols WHERE repo=?1 AND kind='doc')",
+        params![repo, root],
+        |r| r.get(0),
+    )?;
+    if conflict {
+        return Err(failure(format!("source name {repo} already belongs to another source. Choose a distinct directory name")));
+    }
+    tx.execute(
+        "DELETE FROM symbols WHERE repo = ?1 AND kind='code'",
+        params![repo],
+    )?;
     tx.execute("DELETE FROM defs WHERE repo = ?1", params![repo])?;
     tx.execute("DELETE FROM refs WHERE repo = ?1", params![repo])?;
     tx.execute("DELETE FROM edges WHERE repo = ?1", params![repo])?;
-    let mut name_to_id: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    // Never resolve an ambiguous name to whichever file was scanned last.
+    let mut local = HashMap::new();
+    let mut global = HashMap::new();
     {
         let mut s = tx.prepare(
             "INSERT INTO symbols(repo, path, lang, signature, body, anchor, heading_level, url,
@@ -73,7 +96,15 @@ pub fn index_shard(
                 m.and_then(|m| m.meta_json.as_deref()),
             ])?;
             if let Some(m) = m {
-                name_to_id.insert(m.name.clone(), tx.last_insert_rowid());
+                let id = Some(tx.last_insert_rowid());
+                local
+                    .entry((r.page.as_str(), m.name.as_str()))
+                    .and_modify(|v| *v = None)
+                    .or_insert(id);
+                global
+                    .entry(m.name.as_str())
+                    .and_modify(|v| *v = None)
+                    .or_insert(id);
             }
         }
         let mut d = tx.prepare("INSERT INTO defs(name, repo, path, lang, line, end_line, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
@@ -97,10 +128,17 @@ pub fn index_shard(
             "INSERT INTO edges(repo, src, dst_name, dst_id, kind) VALUES (?1, ?2, ?3, ?4, ?5)",
         )?;
         for edge in &shard.edges {
-            let Some(&src) = name_to_id.get(&edge.src_name) else {
+            let resolve = |name: &str| local.get(&(edge.path.as_str(), name)).copied().flatten();
+            let Some(src) = resolve(&edge.src_name) else {
                 continue;
             };
-            let dst = name_to_id.get(&edge.dst_name).copied();
+            let dst = resolve(&edge.dst_name).or_else(|| {
+                if edge.kind == "contains" {
+                    None
+                } else {
+                    global.get(edge.dst_name.as_str()).copied().flatten()
+                }
+            });
             g.execute(params![repo, src, edge.dst_name, dst, edge.kind])?;
         }
     }
@@ -124,8 +162,12 @@ pub fn index_shard(
 /// the clone cache always re-evaluates this repo rather than HEAD-skipping it.
 /// Returns (repo_name, symbol_count).
 pub fn index_one(conn: &mut Connection, dir: &Path) -> rusqlite::Result<(String, usize)> {
-    let repo = dq_scan::repo_name_of(dir);
-    let shard = dq_scan::index_repo(dir);
+    let dir = dir.canonicalize().map_err(failure)?;
+    if !dir.is_dir() {
+        return Err(failure("expected a working tree directory"));
+    }
+    let repo = dq_scan::repo_name_of(&dir);
+    let shard = dq_scan::index_repo(&dir);
     let n = shard.records.len();
     index_shard(conn, &repo, "", &shard)?;
     Ok((repo, n))
@@ -143,28 +185,32 @@ pub fn index_all(conn: &mut Connection, cache_root: &Path) -> rusqlite::Result<I
 
     let mut on_disk: std::collections::BTreeMap<String, std::path::PathBuf> =
         std::collections::BTreeMap::new();
-    if let Ok(entries) = std::fs::read_dir(cache_root) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-            if !path.join(".git").exists() {
-                continue;
-            }
-            on_disk.insert(dq_scan::repo_name_of(&path), path);
+    let entries = match std::fs::read_dir(cache_root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(stats),
+        Err(e) => return Err(failure(e)),
+    };
+    let cache_root = cache_root.canonicalize().map_err(failure)?;
+    for item in entries {
+        let entry = item.map_err(failure)?;
+        if !entry.file_type().map_err(failure)?.is_dir()
+            || !entry.path().join(".git").try_exists().map_err(failure)?
+        {
+            continue;
         }
+        let path = cache_root.join(entry.file_name());
+        on_disk.insert(dq_scan::repo_name_of(&path), path);
     }
 
     for (repo, dir) in &on_disk {
         let head = git_head(dir).unwrap_or_default();
         let stored: Option<String> = conn
             .query_row(
-                "SELECT head_sha FROM repos WHERE repo = ?1",
-                params![repo],
+                "SELECT coalesce(head_sha, '') FROM repos WHERE repo = ?1 AND root=?2",
+                params![repo, dir.display().to_string()],
                 |r| r.get(0),
             )
-            .ok();
+            .optional()?;
         // Only skip on a real, matching HEAD. An empty head (no commits / git
         // failure) is never a valid skip key, so such repos always re-index
         // rather than being silently treated as "unchanged".
@@ -177,26 +223,31 @@ pub fn index_all(conn: &mut Connection, cache_root: &Path) -> rusqlite::Result<I
         stats.indexed += 1;
     }
 
-    let known: Vec<String> = {
-        let mut stmt = conn.prepare("SELECT repo FROM repos")?;
-        let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-        rows.filter_map(Result::ok).collect()
+    // Only a committed cache clone in this exact root can be pruned.
+    // A working tree has an empty revision even when it lives in this directory.
+    let tx = conn.transaction()?;
+    let known = {
+        let mut stmt =
+            tx.prepare("SELECT repo, root FROM repos WHERE head_sha != '' AND root IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    for repo in known {
-        if !on_disk.contains_key(&repo) {
-            let tx = conn.transaction()?;
-            tx.execute("DELETE FROM symbols WHERE repo=?1", params![repo])?;
-            tx.execute("DELETE FROM defs WHERE repo=?1", params![repo])?;
-            tx.execute("DELETE FROM refs WHERE repo=?1", params![repo])?;
-            tx.execute("DELETE FROM edges WHERE repo=?1", params![repo])?;
-            tx.execute(
-                "DELETE FROM sources WHERE name=?1 AND kind='code'",
-                params![repo],
-            )?;
-            tx.commit()?;
-            stats.removed += 1;
+    for (repo, root) in known {
+        let path = Path::new(&root);
+        if path.parent() != Some(&cache_root)
+            || on_disk.contains_key(&repo)
+            || path.try_exists().map_err(failure)?
+        {
+            continue;
         }
+        tx.execute("DELETE FROM symbols WHERE repo=?1 AND kind='code'", [&repo])?;
+        for table in ["defs", "refs", "edges"] {
+            tx.execute(&format!("DELETE FROM {table} WHERE repo=?1"), [&repo])?;
+        }
+        tx.execute("DELETE FROM sources WHERE name=?1 AND kind='code'", [&repo])?;
+        stats.removed += 1;
     }
+    tx.commit()?;
     Ok(stats)
 }
 
@@ -243,6 +294,7 @@ mod tests {
                 meta_json: Some("{\"is_async\":false}".into()),
             }],
             edges: vec![dq_scan::navindex::EdgeEntry {
+                path: "src/lib.rs".into(),
                 src_name: "alpha".into(),
                 dst_name: "Base".into(),
                 kind: "inherits".into(),

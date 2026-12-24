@@ -1,0 +1,427 @@
+"""Offline black-box regression cases for DQ Toolkit.
+
+With built dq-sql and dq-ingest on PATH, point DQ_EMBED_MODEL at an
+existing local potion-base-8M snapshot and run this file with Python 3.11+.
+Each test uses a separate disposable database. No checkout is modified.
+"""
+
+import json
+import os
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+
+class Reliability(unittest.TestCase):
+    """Exercise only test-owned indexes and a local documentation source."""
+
+    def setUp(self) -> None:
+        """Build small independent input trees and an empty data directory."""
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "cache/dq/repos").mkdir(parents=True)
+        self.db = self.root / "state/dq/code.db"
+        self.env = {
+            "PATH": os.environ["PATH"],
+            "HOME": str(self.root),
+            "XDG_DATA_HOME": str(self.root / "state"),
+            "XDG_CACHE_HOME": str(self.root / "cache"),
+            "DQ_SEARCH_MODE": "lexical",
+            "DQ_MAX_THREADS": "1",
+            "DQ_EMBED_MODEL": str(self.root),
+        }
+        self.src = self.root / "inputs"
+        self.src.mkdir()
+        self.doc = self.src / "intro.md"
+        self.doc.write_text(
+            "# Guide\n\nThe new value is blue and present. "
+            "This documented example has enough content to be indexed. "
+            "The guide explains how to submit and retrieve a result.\n"
+        )
+        self.out = self.root / "data/guide.jsonl"
+        self.out.parent.mkdir()
+        self.manifest = self.root / "config/doc_sets.toml"
+        self.manifest.parent.mkdir()
+        self.manifest.write_text(
+            '[[sets]]\nname="guide"\ndata_dir="data"\n'
+            'jsonl_files=["guide.jsonl"]\n[[sets.ingest]]\n'
+            f'kind="local"\nlocation="{self.src}"\n'
+            'base_url="https://example.org/"\n'
+            'output="guide.jsonl"\ncadence_days=0\n'
+        )
+        self.repo = self.root / "work/example"
+        self.repo.mkdir(parents=True)
+        (self.repo / "main.py").write_text("def quince():\n    return 42\n")
+        self.call("git", "init", "-q", self.repo)
+
+    def call(
+        self, *args: str | Path, check: bool = True
+    ) -> subprocess.CompletedProcess[str]:
+        """Run only the requested CLI against this test's XDG directories."""
+        result = subprocess.run(
+            args,
+            env=self.env,
+            cwd=self.root,
+            capture_output=True,
+            timeout=60,
+            text=True,
+        )
+        if check and result.returncode:
+            self.fail(result.stderr or result.stdout)
+        return result
+
+    def sources(self, kind: str) -> list[dict[str, object]]:
+        """List matching registered sources and their symbol counts."""
+        raw = self.call("dq-sql", "sources", "--kind", kind, "--json")
+        return json.loads(raw.stdout)["results"]
+
+    def seed_docs(self) -> None:
+        """Set up one small test corpus."""
+        self.call("dq-ingest", "refresh")
+        self.assertTrue(self.out.is_file())
+        self.call("dq-sql", "rebuild")
+        self.assertEqual(self.sources("doc")[0]["symbols"], 1)
+
+    def test_changed_length_control(self) -> None:
+        """A length-changing edit should reach the generated file."""
+        self.seed_docs()
+        self.doc.write_text(self.doc.read_text().replace("blue", "orange"))
+        self.call("dq-ingest", "refresh")
+        self.assertIn("orange", self.out.read_text())
+
+    def test_invalid_json_control(self) -> None:
+        """Malformed JSON should roll back the docs transaction."""
+        self.seed_docs()
+        before = self.sources("doc")
+        self.out.write_text("{")
+        result = self.call("dq-sql", "rebuild", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.sources("doc"), before)
+
+    def test_locked_index(self) -> None:
+        """A temporary lock should preserve the index inode and contents."""
+        self.call("dq-sql", "index", "--repo", self.repo)
+        old = self.db.stat().st_ino
+        conn = sqlite3.connect(self.db)
+        try:
+            conn.execute("PRAGMA locking_mode=EXCLUSIVE")
+            conn.execute("BEGIN EXCLUSIVE")
+            result = self.call("dq-sql", "sources", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(
+                self.db.stat().st_ino, old, result.stderr + result.stdout
+            )
+        finally:
+            conn.close()
+        self.assertTrue(self.sources("code"))
+
+    def test_absent_root(self) -> None:
+        """An absent cache root is not evidence of a deleted repository."""
+        self.call("dq-sql", "index", "--root", self.repo.parent)
+        before = self.sources("code")
+        self.assertTrue(before)
+        result = self.call(
+            "dq-sql", "index", "--root", self.root / "absent", check=False
+        )
+        self.assertEqual(self.sources("code"), before, result.stderr)
+
+    def test_unrelated_cache_root(self) -> None:
+        """A successful scan must only prune its own cache."""
+        self.call(
+            "git",
+            "-C",
+            self.repo,
+            "-c",
+            "user.name=DQ",
+            "-c",
+            "user.email=dq@example.org",
+            "commit",
+            "-qm",
+            "initial",
+            "--allow-empty",
+        )
+        self.call("dq-sql", "index", "--root", self.repo.parent)
+        before = self.sources("code")
+        self.assertTrue(before)
+        self.call("dq-sql", "index", "--root", self.root / "cache/dq/repos")
+        self.assertEqual(self.sources("code"), before)
+
+    def test_docs_only(self) -> None:
+        """The docs hook must leave even a populated clone cache alone."""
+        self.repo.rename(self.root / "cache/dq/repos/example")
+        self.call("dq-ingest", "refresh")
+        self.call("dq-sql", "rebuild", "--docs-only")
+        self.assertTrue(self.sources("doc"))
+        self.assertFalse(self.sources("code"))
+
+    def test_working_tree_survives_doc_rebuild(self) -> None:
+        """Loading documentation must preserve an independent working tree."""
+        self.call("dq-sql", "index", "--repo", self.repo)
+        before = self.sources("code")
+        self.seed_docs()
+        self.assertEqual(self.sources("code"), before)
+
+    def test_named_collision(self) -> None:
+        """Code must not overwrite docs with the same name."""
+        self.seed_docs()
+        self.repo = self.repo.rename(self.repo.with_name("guide"))
+        self.call("dq-sql", "index", "--repo", self.repo, check=False)
+        self.assertTrue(self.sources("doc"))
+
+    def test_missing_doc_file(self) -> None:
+        """Preserve the last good corpus on a missing input."""
+        self.seed_docs()
+        old = self.sources("doc")
+        self.out.rename(self.out.with_suffix(".bak"))
+        result = self.call("dq-sql", "rebuild", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.sources("doc"), old, result.stderr)
+
+    def test_same_length_refresh(self) -> None:
+        """Equal-length edits must invalidate a local recipe."""
+        self.seed_docs()
+        self.doc.write_text(self.doc.read_text().replace("blue", "pink"))
+        result = self.call("dq-ingest", "refresh")
+        self.assertIn("pink", self.out.read_text(), result.stderr)
+
+    def test_help_is_read_only(self) -> None:
+        """Requesting help must not execute the refresh recipe."""
+        result = self.call("dq-ingest", "refresh", "--help", check=False)
+        self.assertFalse(self.out.exists(), result.stderr)
+
+    def test_invalid_flag_does_not_refresh(self) -> None:
+        """A typo or incomplete filter must not refresh all sources."""
+        for flag in ("--soucre", "--source", "--docs-root"):
+            result = self.call("dq-ingest", "refresh", flag, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(self.out.exists())
+
+    def test_refresh_recreates_output(self) -> None:
+        """Restore missing output even if the recipe is still fresh."""
+        self.manifest.write_text(
+            self.manifest.read_text().replace(
+                "cadence_days=0", "cadence_days=30"
+            )
+        )
+        self.seed_docs()
+        self.out.rename(self.out.with_suffix(".bak"))
+        self.call("dq-ingest", "refresh")
+        self.assertTrue(self.out.is_file())
+
+    def test_first_ingest(self) -> None:
+        """An optional first load must become mandatory after ingestion."""
+        self.manifest.write_text(
+            self.manifest.read_text().replace(
+                "[[sets.ingest]]",
+                "optional_until_ingested=true\n[[sets.ingest]]",
+            )
+        )
+        self.call("dq-sql", "rebuild", "--docs-only")
+        self.assertFalse(self.sources("doc"))
+        self.seed_docs()
+        old = self.sources("doc")
+        self.out.rename(self.out.with_suffix(".bak"))
+        result = self.call("dq-sql", "rebuild", "--docs-only", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.sources("doc"), old)
+
+    def test_worktree_name_conflict(self) -> None:
+        """Protect working trees with identical basenames."""
+        self.call("dq-sql", "index", "--repo", self.repo)
+        twin = self.root / "other/example"
+        twin.mkdir(parents=True)
+        self.call("git", "init", "-q", twin)
+        result = self.call("dq-sql", "index", "--repo", twin, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.sources("code")[0]["symbols"], 1)
+
+    def test_legacy_import(self) -> None:
+        """Old dumps lacked document source rows and symbol IDs."""
+        self.seed_docs()
+        before = self.sources("doc")
+        self.call("dq-sql", "export", "--out", "new.dump")
+        lines = (self.root / "new.dump").read_text().splitlines()
+        row = next(r for r in map(json.loads, lines) if r["type"] == "symbol")
+        for field in (
+            "kind",
+            "id",
+            "origin",
+            "container",
+            "symbol_kind",
+            "meta",
+        ):
+            row.pop(field)
+        (self.root / "old.dump").write_text(json.dumps(row))
+        self.env["XDG_DATA_HOME"] = str(self.root / "other")
+        self.call("dq-sql", "import", "old.dump")
+        self.assertEqual(self.sources("doc"), before)
+
+    def test_export_roundtrip(self) -> None:
+        """A clean import must preserve the documentation registry."""
+        self.seed_docs()
+        before = self.sources("doc")
+        self.call("dq-sql", "export", "--out", "guide.dump")
+        self.env["XDG_DATA_HOME"] = str(self.root / "other")
+        result = self.call("dq-sql", "import", "guide.dump")
+        self.assertIn("1 symbols", result.stderr)
+        self.assertEqual(self.sources("doc"), before)
+
+    def test_distinct_containers(self) -> None:
+        """A class must own the methods defined in its own file."""
+        for file, method in [("a.py", "save"), ("b.py", "load")]:
+            (self.repo / file).write_text(
+                f"class Widget:\n    def {method}(self): pass\n"
+            )
+        self.call("dq-sql", "index", "--repo", self.repo)
+        conn = sqlite3.connect(self.db)
+        try:
+            edges = conn.execute(
+                "SELECT a.path,b.path FROM edges e "
+                "JOIN symbols a ON a.id=e.src "
+                "JOIN symbols b ON b.id=e.dst_id WHERE e.kind='contains'"
+            ).fetchall()
+        finally:
+            conn.close()
+        self.assertEqual(sorted(edges), [("a.py", "a.py"), ("b.py", "b.py")])
+        self.call("dq-sql", "export", "--out", "graph.dump")
+        self.env["XDG_DATA_HOME"] = str(self.root / "other")
+        self.seed_docs()
+        self.call("dq-sql", "import", "graph.dump")
+        conn = sqlite3.connect(self.root / "other/dq/code.db")
+        try:
+            restored = conn.execute(
+                "SELECT a.path,b.path FROM edges e JOIN symbols a "
+                "ON a.id=e.src JOIN symbols b ON b.id=e.dst_id "
+                "WHERE e.kind='contains' AND b.container='Widget'"
+            ).fetchall()
+        finally:
+            conn.close()
+        self.assertEqual(sorted(restored), sorted(edges))
+
+    def vectors(self, rows: list[tuple[str, str, str]]) -> Path:
+        """Build a small vector index with the specified local snapshot."""
+        model = Path(os.environ.get("DQ_EMBED_MODEL", "")).resolve()
+        if not (model / "model.safetensors").is_file():
+            self.skipTest("Set DQ_EMBED_MODEL to the local snapshot path")
+        self.env["DQ_EMBED_MODEL"] = str(model)
+        with self.out.open("w") as f:
+            for i, (title, body, category) in enumerate(rows):
+                row = dict(
+                    title=title,
+                    anchor=str(i),
+                    heading_level=1,
+                    md_text=body,
+                    url=f"https://example.org/howto#{i}",
+                    page="guide",
+                    source_site="guide",
+                    category=category,
+                )
+                print(json.dumps(row), file=f)
+        status = self.call("dq-sql", "rebuild")
+        self.assertNotIn("vectors skipped", status.stderr)
+        return model
+
+    def search(self, text: str, *args: str) -> dict:
+        """Ensure this is vector retrieval rather than lexical fallback."""
+        response = self.call(
+            "dq-sql",
+            "search",
+            text,
+            "--mode",
+            "vector",
+            "--json",
+            "--site",
+            "guide",
+            "-k",
+            "1",
+            *args,
+        )
+        page = json.loads(response.stdout)
+        self.assertEqual(page["mode"], "vector")
+        return page
+
+    def test_filtered_vector_search(self) -> None:
+        """A restricted top-one search should find the only eligible row."""
+        self.vectors(
+            [("apple", "apple fruit", "food")] * 59
+            + [("grape", "grape vine", "plants")]
+        )
+        self.assertEqual(
+            self.search("grape", "--category", "plants")["total"], 1
+        )
+        self.assertEqual(
+            self.search("apple", "--category", "plants")["total"], 1
+        )
+
+    def test_filtered_hybrid_search(self) -> None:
+        """The dense side should reach a category with no lexical match."""
+        self.vectors(
+            [("apple", "apple fruit", "food")] * 59
+            + [("grape", "grape vine", "plants")]
+        )
+        result = self.call(
+            "dq-sql",
+            "search",
+            "apple",
+            "--mode",
+            "hybrid",
+            "--json",
+            "--category",
+            "plants",
+            "--site",
+            "guide",
+        )
+        self.assertEqual(
+            json.loads(result.stdout)["results"][0]["signature"], "grape"
+        )
+
+    def test_vector_total(self) -> None:
+        """Total count cannot exclude a row available on a later page."""
+        self.vectors([("apple", "apple fruit", "food")] * 60)
+        first = self.search("apple")
+        later = self.search("apple", "--offset", "50")
+        self.assertTrue(later["results"])
+        self.assertNotEqual(first["results"], later["results"])
+        self.assertEqual(first["total"], 60)
+        self.assertEqual(first["total"], later["total"])
+
+    def test_deep_vector_page(self) -> None:
+        """Every counted row must remain reachable beyond vec0's KNN cap."""
+        self.vectors([("apple", "apple fruit", "food")] * 4100)
+        page = self.search("apple", "--offset", "4099")
+        self.assertEqual(page["total"], 4100)
+        self.assertEqual(len(page["results"]), 1)
+        self.assertFalse(self.search("apple", "--offset", "4100")["results"])
+
+    def test_embedding_model_change(self) -> None:
+        """Changing the embedding config should agree with a clean rebuild."""
+        model = self.vectors(
+            [
+                ("apple", "grape " * 40, "food"),
+                ("grape", "apple " * 40, "food"),
+            ]
+        )
+        other = self.root / "short-model"
+        other.mkdir()
+        for name in ["tokenizer.json", "model.safetensors"]:
+            (other / name).symlink_to(model / name)
+        config = json.loads((model / "config.json").read_text())
+        config["max_length"] = 1
+        (other / "config.json").write_text(json.dumps(config))
+        self.env["DQ_EMBED_MODEL"] = str(other)
+        response = self.call(
+            "dq-sql", "search", "apple", "--mode", "vector", "--json"
+        )
+        self.assertEqual(json.loads(response.stdout)["mode"], "lexical")
+        result = self.call("dq-sql", "embed")
+        actual = self.search("apple")["results"][0]["signature"]
+        self.call("dq-sql", "rebuild")
+        expected = self.search("apple")["results"][0]["signature"]
+        self.assertEqual(actual, expected, result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

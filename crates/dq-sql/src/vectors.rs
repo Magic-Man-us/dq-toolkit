@@ -7,9 +7,22 @@
 //! sync only runs the model for text it has not seen. Only `kind='doc'` rows are
 //! embedded: code symbols already have exact `def`/`refs`/`grep` lookups.
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{c_char, c_int};
+
+// Text uses hex keys. A reserved key avoids adding a table that older DQ
+// binaries would treat as foreign.
+const ACTIVE_MODEL: &str = "@active-model-v1";
+
+pub(crate) fn active_model(conn: &Connection) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT CAST(vec AS TEXT) FROM embed_cache WHERE key=?",
+        [ACTIVE_MODEL],
+        |r| r.get(0),
+    )
+    .optional()
+}
 
 /// The default embedding model: a static (lookup-table) model, so loading it is a
 /// file read and encoding a query is well under a millisecond.
@@ -108,6 +121,21 @@ pub fn sync(
     embedder: Option<&Embedder>,
 ) -> rusqlite::Result<SyncStats> {
     let tx = conn.transaction()?;
+    let previous = active_model(&tx)?;
+    let model = match embedder {
+        Some(emb) => {
+            let fingerprint = emb.fingerprint();
+            if previous.as_deref() != Some(fingerprint) {
+                tx.execute("DELETE FROM symbols_vec", [])?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO embed_cache(key, vec) VALUES(?,?)",
+                    params![ACTIVE_MODEL, fingerprint.as_bytes()],
+                )?;
+            }
+            fingerprint
+        }
+        None => previous.as_deref().unwrap_or(model),
+    };
     let have: HashSet<i64> = {
         let mut s = tx.prepare("SELECT rowid FROM symbols_vec")?;
         let rows = s.query_map([], |r| r.get(0))?;
@@ -187,7 +215,7 @@ pub fn sync(
             let mut s = tx.prepare("SELECT key FROM embed_cache")?;
             let rows = s.query_map([], |r| r.get::<_, String>(0))?;
             rows.filter_map(Result::ok)
-                .filter(|k| !live_keys.contains(k))
+                .filter(|k| k != ACTIVE_MODEL && !live_keys.contains(k))
                 .collect()
         };
         let mut del = tx.prepare("DELETE FROM embed_cache WHERE key = ?")?;
@@ -240,31 +268,33 @@ pub fn knn(
     site: Option<&str>,
     k: usize,
 ) -> rusqlite::Result<Vec<i64>> {
+    knn_filtered(conn, query, site, None, k)
+}
+
+/// Restrict eligible row IDs inside vec0 before selecting nearest neighbors.
+pub(crate) fn knn_filtered(
+    conn: &Connection,
+    query: &[f32],
+    site: Option<&str>,
+    category: Option<&str>,
+    k: usize,
+) -> rusqlite::Result<Vec<i64>> {
+    let mut sql = String::from("SELECT rowid FROM symbols_vec WHERE embedding MATCH ?1 AND k=?2");
     let blob = to_blob(query);
     let k = k.clamp(1, 4096) as i64;
-    let mut ids = Vec::new();
-    match site {
-        Some(s) => {
-            let mut st = conn.prepare(
-                "SELECT rowid FROM symbols_vec WHERE embedding MATCH ?1 AND k = ?2 AND repo = ?3 \
-                 ORDER BY distance",
-            )?;
-            let rows = st.query_map(params![blob, k, s], |r| r.get(0))?;
-            for r in rows {
-                ids.push(r?);
-            }
-        }
-        None => {
-            let mut st = conn.prepare(
-                "SELECT rowid FROM symbols_vec WHERE embedding MATCH ?1 AND k = ?2 ORDER BY distance",
-            )?;
-            let rows = st.query_map(params![blob, k], |r| r.get(0))?;
-            for r in rows {
-                ids.push(r?);
-            }
-        }
+    let mut args: Vec<&dyn rusqlite::ToSql> = vec![&blob, &k];
+    if site.is_some() {
+        sql.push_str(" AND repo=?");
+        args.push(&site);
     }
-    Ok(ids)
+    if category.is_some() {
+        sql.push_str(" AND rowid IN (SELECT id FROM symbols WHERE kind='doc' AND category=?)");
+        args.push(&category);
+    }
+    sql.push_str(" ORDER BY distance");
+    let mut st = conn.prepare(&sql)?;
+    let ids = st.query_map(args.as_slice(), |r| r.get(0))?;
+    ids.collect()
 }
 
 #[cfg(test)]

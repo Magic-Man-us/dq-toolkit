@@ -98,7 +98,11 @@ fn cmd_index(args: &[String]) {
 
 fn cmd_rebuild(args: &[String]) {
     let mut conn = open_db();
-    let stats = query_or_exit(index::index_all(&mut conn, &cache_root()), "rebuild(code)");
+    let stats = if args.iter().any(|a| a == "--docs-only") {
+        index::IndexStats::default()
+    } else {
+        query_or_exit(index::index_all(&mut conn, &cache_root()), "rebuild(code)")
+    };
     let root = dq_sql::docs::docs_root(flag(args, "--docs-root"));
     match dq_sql::docs::load_docsets(&mut conn, &root) {
         Ok(n) => {
@@ -713,7 +717,7 @@ fn usage() {
     eprintln!();
     eprintln!("  dq-sql index [--root <dir>] [--repo <dir>]  Index the clone cache (default), or one working-tree repo (--repo, always rescans)");
     eprintln!(
-        "  dq-sql rebuild [--docs-root <dir>]  Repopulate code (clones) AND docs (data/*.jsonl)"
+        "  dq-sql rebuild [--docs-root <dir>] [--docs-only]  Reload docs and optionally scan clones"
     );
     eprintln!(
         "  dq-sql embed                   Embed doc records into vectors (rebuild does this too)"

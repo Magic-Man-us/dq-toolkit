@@ -617,6 +617,7 @@ description = "All official Pydantic articles, including AI, Evals, Gateway, Log
 tags = ["python", "pydantic", "agents"]
 data_dir = "data"
 jsonl_files = ["pydantic-ai-blog.jsonl"]
+optional_until_ingested = true
 category_prefix = "docs/"
 
 [[sets.origin_rules]]

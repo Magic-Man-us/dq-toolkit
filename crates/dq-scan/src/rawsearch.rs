@@ -164,7 +164,7 @@ pub fn ast(
         let mut cursor = QueryCursor::new();
         let mut matches = cursor.matches(query, tree.root_node(), source.as_slice());
         while let Some(m) = matches.next() {
-            for cap in m.captures {
+            for cap in m.captures() {
                 let node = cap.node;
                 let pos = node.start_position();
                 let text = node

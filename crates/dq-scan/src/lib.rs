@@ -98,26 +98,51 @@ pub fn repo_name_of(root: &Path) -> String {
         .to_string()
 }
 
+pub use walk::source_inventory;
+
+/// Read a complete inventory once so definitions and text refer to identical bytes.
+pub fn read_sources(root: &Path) -> std::io::Result<std::collections::BTreeMap<String, String>> {
+    source_inventory(root)?
+        .into_iter()
+        .map(|file| {
+            let rel = file.strip_prefix(root).map_err(std::io::Error::other)?;
+            Ok((rel.display().to_string(), std::fs::read_to_string(&file)?))
+        })
+        .collect()
+}
+
+/// Best-effort scanner for callers that do not publish a durable index.
 pub fn index_repo(root: &Path) -> shard::Shard {
-    let scan = walk::scan_repo(root);
+    let sources = walk::list_source_files(root)
+        .into_iter()
+        .filter_map(|path| {
+            let name = path.strip_prefix(root).ok()?.to_str()?.to_owned();
+            Some((name, std::fs::read_to_string(path).ok()?))
+        })
+        .collect();
+    index_sources(root, &sources).expect("supported files from the scanner inventory")
+}
+
+/// Extract a shard from a complete snapshot or a batch of changed source files.
+pub fn index_sources(
+    root: &Path,
+    sources: &std::collections::BTreeMap<String, String>,
+) -> std::io::Result<shard::Shard> {
+    let scan = walk::scan_sources(sources)?;
     let site = repo_name_of(root);
     let mut records = Vec::new();
     let mut defs = Vec::new();
     let mut metas = Vec::new();
     let mut edges = Vec::new();
     for (rel, module) in &scan.modules {
-        let source_path = root.join(rel);
-        let source = match std::fs::read_to_string(&source_path) {
-            Ok(s) => s,
-            Err(_) => continue,
-        };
-        let slice = slice::module_to_records(&source, module, rel, &site);
+        let source = &sources[rel];
+        let slice = slice::module_to_records(source, module, rel, &site);
         records.extend(slice.records);
         defs.extend(slice.defs);
         metas.extend(slice.metas);
         edges.extend(slice.edges);
     }
-    shard::Shard {
+    Ok(shard::Shard {
         git_remote: git_remote_of(root),
         root: root.to_path_buf(),
         records,
@@ -125,7 +150,7 @@ pub fn index_repo(root: &Path) -> shard::Shard {
         refs: scan.refs,
         metas,
         edges,
-    }
+    })
 }
 
 #[cfg(test)]

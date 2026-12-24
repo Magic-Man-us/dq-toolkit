@@ -1,6 +1,7 @@
 use dq_scan::shard::Shard;
-use dq_store::symbols::Symbols;
+mod snapshots;
 use rusqlite::{params, Connection, OptionalExtension};
+pub use snapshots::publish_snapshots;
 use std::path::Path;
 
 pub(crate) fn lang_of_path(path: &str) -> String {
@@ -45,37 +46,233 @@ fn failure(err: impl std::fmt::Display) -> rusqlite::Error {
     )
 }
 
-pub(crate) fn index_shard(
+#[derive(Debug, PartialEq)]
+struct State {
+    root: Option<String>,
+    revision: Option<String>,
+    origin: Option<String>,
+    local: bool,
+    cursor: Option<String>,
+    count: usize,
+}
+
+fn state(conn: &Connection, repo: &str) -> rusqlite::Result<Option<State>> {
+    conn.query_row(
+        "SELECT kind, root, revision, json_extract(meta,'$.dq_code'), record_count,
+                origin_type, location IS NULL FROM sources WHERE name=?",
+        [repo],
+        |r| {
+            if r.get::<_, String>(0)? != "code" {
+                return Err(failure(format!(
+                    "repo name already belongs to a doc source: {repo}"
+                )));
+            }
+            Ok(State {
+                root: r.get(1)?,
+                revision: r.get(2)?,
+                cursor: r.get(3)?,
+                count: r.get::<_, i64>(4)? as usize,
+                origin: r.get(5)?,
+                local: r.get(6)?,
+            })
+        },
+    )
+    .optional()
+}
+
+#[derive(serde::Deserialize)]
+struct Delta {
+    snapshot: bool,
+    cursor: serde_json::Value,
+    upserts: std::collections::BTreeMap<String, String>,
+    removes: Vec<String>,
+}
+
+fn project(
+    conn: &Connection,
+    root: &Path,
+    cursor: Option<&str>,
+    mut command: std::process::Command,
+) -> rusqlite::Result<Delta> {
+    use std::process::Stdio;
+    let files = dq_scan::source_inventory(root).map_err(failure)?;
+    let files = files
+        .iter()
+        .map(|file| file.strip_prefix(root).unwrap())
+        .collect::<Vec<_>>();
+    let database = conn
+        .path()
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| failure("code projection requires an on-disk database"))?;
+    let request = serde_json::json!({
+        "database": database,
+        "root": root,
+        "files": files,
+        "cursor": cursor.map(serde_json::from_str::<serde_json::Value>).transpose().map_err(failure)?,
+    });
+    let mut worker = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(failure)?;
+    let sent = serde_json::to_writer(worker.stdin.take().unwrap(), &request);
+    let out = worker.wait_with_output().map_err(failure)?;
+    if !out.status.success() {
+        return Err(failure(format!("code projection failed: {}", out.status)));
+    }
+    sent.map_err(failure)?;
+    let delta: Delta = serde_json::from_slice(&out.stdout).map_err(failure)?;
+    let expected = files.into_iter().collect::<std::collections::BTreeSet<_>>();
+    if (!delta.snapshot && cursor.is_none())
+        || delta
+            .cursor
+            .get("binding")
+            .and_then(|b| b.as_str())
+            .is_none()
+        || delta.cursor.get("seq").and_then(|s| s.as_u64()).is_none()
+        || delta
+            .upserts
+            .keys()
+            .any(|file| !expected.contains(Path::new(file)))
+        || delta
+            .removes
+            .iter()
+            .any(|file| expected.contains(Path::new(file)))
+        || (delta.snapshot && delta.upserts.len() != expected.len())
+    {
+        return Err(failure("incomplete or inconsistent code projection"));
+    }
+    Ok(delta)
+}
+
+#[derive(Clone, Copy)]
+enum Revision<'a> {
+    Git(&'a str),
+    Snapshot(&'a str),
+}
+
+fn refresh(
+    conn: &mut Connection,
+    root: &Path,
+    repo: &str,
+    revision: Revision<'_>,
+    before: Option<&State>,
+) -> rusqlite::Result<usize> {
+    // The snapshot publisher stages the database without its projection journals.
+    let previous = match revision {
+        Revision::Snapshot(_) => None,
+        Revision::Git(_) => before
+            .filter(|s| s.root.as_deref().map(Path::new) == Some(root))
+            .and_then(|s| s.cursor.as_deref()),
+    };
+    let Some(worker) = dq_engine::worker::command("dq_sync.code").map_err(failure)? else {
+        if before.is_some_and(|old| old.cursor.is_some()) && matches!(revision, Revision::Git(_)) {
+            return Err(failure(
+                "this source requires its configured DQ_SYNC_ROOT worker",
+            ));
+        }
+        let files = dq_scan::read_sources(root).map_err(failure)?;
+        let shard = dq_scan::index_sources(root, &files).map_err(failure)?;
+        return publish(conn, repo, revision, &shard, before, None, None);
+    };
+    let delta = project(conn, root, previous, worker)?;
+    if !delta.snapshot && delta.upserts.is_empty() && delta.removes.is_empty() {
+        if let (Revision::Git(head), Some(old)) = (revision, before) {
+            if old.revision.as_deref() == Some(head)
+                && old.root.as_deref().map(Path::new) == Some(root)
+                && old.cursor.as_deref() == Some(delta.cursor.to_string().as_str())
+            {
+                return Ok(old.count);
+            }
+        }
+    }
+    let shard = dq_scan::index_sources(root, &delta.upserts).map_err(failure)?;
+    let touched = (!delta.snapshot).then(|| {
+        let mut paths = delta.removes;
+        paths.extend(delta.upserts.into_keys());
+        serde_json::json!(paths).to_string()
+    });
+    publish(
+        conn,
+        repo,
+        revision,
+        &shard,
+        before,
+        touched.as_deref(),
+        Some(&delta.cursor.to_string()),
+    )
+}
+
+#[cfg(test)]
+fn index_shard(
     conn: &mut Connection,
     repo: &str,
-    head_sha: &str,
+    head: &str,
     shard: &Shard,
 ) -> rusqlite::Result<()> {
-    let tx = conn.transaction()?;
-    let root = shard.root.display().to_string();
-    let conflict: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sources WHERE name=?1 AND (kind!='code' OR root IS NOT ?2))
-         OR EXISTS(SELECT 1 FROM symbols WHERE repo=?1 AND kind='doc')",
-        params![repo, root],
-        |r| r.get(0),
-    )?;
-    if conflict {
-        return Err(failure(format!("source name {repo} already belongs to another source. Choose a distinct directory name")));
-    }
+    let before = state(conn, repo)?;
+    publish(
+        conn,
+        repo,
+        Revision::Git(head),
+        shard,
+        before.as_ref(),
+        None,
+        None,
+    )
+    .map(|_| ())
+}
+
+fn delete_code(
+    tx: &rusqlite::Transaction<'_>,
+    repo: &str,
+    paths: Option<&str>,
+) -> rusqlite::Result<()> {
+    // Work in sets: one pass per table, including reference-only files. A NULL
+    // list denotes a complete bootstrap or a replacement after history expiry.
     tx.execute(
-        "DELETE FROM symbols WHERE repo = ?1 AND kind='code'",
-        params![repo],
+        "DELETE FROM edges WHERE repo=?1 AND (?2 IS NULL OR src IN
+            (SELECT id FROM symbols WHERE repo=?1 AND kind='code' AND path IN (SELECT value FROM json_each(?2))))",
+        params![repo, paths],
     )?;
-    tx.execute("DELETE FROM defs WHERE repo = ?1", params![repo])?;
-    tx.execute("DELETE FROM refs WHERE repo = ?1", params![repo])?;
-    tx.execute("DELETE FROM edges WHERE repo = ?1", params![repo])?;
-    // Never resolve an ambiguous name to whichever file was scanned last.
-    let mut symbols = Symbols::default();
+    for table in ["defs", "refs", "symbols"] {
+        let guard = if table == "symbols" {
+            "AND kind='code'"
+        } else {
+            ""
+        };
+        tx.execute(&format!("DELETE FROM {table} WHERE repo=?1 {guard} AND (?2 IS NULL OR path IN (SELECT value FROM json_each(?2)))"),params![repo,paths])?;
+    }
+    Ok(())
+}
+
+fn publish(
+    conn: &mut Connection,
+    repo: &str,
+    revision: Revision<'_>,
+    shard: &Shard,
+    before: Option<&State>,
+    paths: Option<&str>,
+    cursor: Option<&str>,
+) -> rusqlite::Result<usize> {
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    if state(&tx, repo)?.as_ref() != before {
+        return Err(failure("code source changed during publication"));
+    }
+    if tx
+        .prepare("SELECT 1 FROM symbols WHERE repo=? AND kind='doc'")?
+        .exists([repo])?
+    {
+        return Err(failure("source name already belongs to documentation"));
+    }
+    delete_code(&tx, repo, paths)?;
+    let mut count = 0;
+
     {
         let mut s = tx.prepare(
             "INSERT INTO symbols(repo, path, lang, signature, body, anchor, heading_level, url,
                                  kind, symbol_kind, container, line, end_line, meta)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'code', ?9, ?10, ?11, ?12, ?13)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'code', ?9, ?10, ?11, ?12, json_set(coalesce(?13,'{}'),'$.dq_name',?14))",
         )?;
         for (i, r) in shard.records.iter().enumerate() {
             let m = shard.metas.get(i);
@@ -93,10 +290,8 @@ pub(crate) fn index_shard(
                 m.map(|m| m.line as i64),
                 m.map(|m| m.end_line as i64),
                 m.and_then(|m| m.meta_json.as_deref()),
+                m.map(|m| m.name.as_str()),
             ])?;
-            if let Some(m) = m {
-                symbols.add(&r.page, &m.name, tx.last_insert_rowid());
-            }
         }
         let mut d = tx.prepare("INSERT INTO defs(name, repo, path, lang, line, end_line, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)")?;
         for e in &shard.defs {
@@ -115,6 +310,36 @@ pub(crate) fn index_shard(
         for e in &shard.refs {
             f.execute(params![e.name, repo, e.path, e.line as i64, e.col as i64])?;
         }
+        // Include unchanged files when resolving edges after a partial update.
+        let mut symbols = dq_store::symbols::Symbols::default();
+        let mut names = tx.prepare(
+            "SELECT id,json_extract(meta,'$.dq_name'),path FROM symbols WHERE repo=? AND kind='code'"
+        )?;
+        let mut rows = names.query([repo])?;
+        while let Some(row) = rows.next()? {
+            count += 1;
+            if let Some(name) = row.get::<_, Option<String>>(1)? {
+                symbols.add(&row.get::<_, String>(2)?, &name, row.get(0)?);
+            }
+        }
+        if paths.is_some() {
+            let mut existing = tx.prepare(
+                "SELECT e.rowid,e.dst_name,e.dst_id,s.path,e.kind
+                 FROM edges e JOIN symbols s ON s.id=e.src WHERE e.repo=?",
+            )?;
+            let mut update = tx.prepare("UPDATE edges SET dst_id=? WHERE rowid=?")?;
+            let mut rows = existing.query([repo])?;
+            while let Some(row) = rows.next()? {
+                let dst = symbols.destination(
+                    &row.get::<_, String>(3)?,
+                    &row.get::<_, String>(1)?,
+                    &row.get::<_, String>(4)?,
+                );
+                if dst != row.get::<_, Option<i64>>(2)? {
+                    update.execute(params![dst, row.get::<_, i64>(0)?])?;
+                }
+            }
+        }
         let mut g = tx.prepare(
             "INSERT INTO edges(repo, src, dst_name, dst_id, kind) VALUES (?1, ?2, ?3, ?4, ?5)",
         )?;
@@ -130,31 +355,199 @@ pub(crate) fn index_shard(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
+    let (origin, head_sha) = match revision {
+        Revision::Git(head) => ("git", head),
+        Revision::Snapshot(head) => ("snapshot", head),
+    };
     tx.execute(
-        "INSERT INTO sources(name, kind, origin_type, location, root, revision, record_count, indexed_at)
-         VALUES (?1, 'code', 'git', ?2, ?3, ?4, ?5, ?6)
-         ON CONFLICT(name) DO UPDATE SET kind='code', origin_type='git', location=excluded.location,
+        "INSERT INTO sources(name, kind, origin_type, location, root, revision, record_count, indexed_at, meta)
+         VALUES (?1, 'code', ?8, ?2, ?3, ?4, ?5, ?6, json_object('dq_code',json(?7)))
+         ON CONFLICT(name) DO UPDATE SET kind='code', origin_type=excluded.origin_type, location=excluded.location,
             root=excluded.root, revision=excluded.revision,
-            record_count=excluded.record_count, indexed_at=excluded.indexed_at",
-        params![repo, shard.git_remote, shard.root.display().to_string(), head_sha, shard.records.len() as i64, now],
+            record_count=excluded.record_count, indexed_at=excluded.indexed_at,
+            meta=json_set(CASE WHEN sources.root IS NOT excluded.root OR sources.revision IS NOT excluded.revision
+                THEN json_remove(coalesce(sources.meta,'{}'),'$.dq_freshness')
+                ELSE coalesce(sources.meta,'{}') END,'$.dq_code',json(?7))",
+        params![repo, shard.git_remote, shard.root.display().to_string(), head_sha, count as i64, now, cursor, origin],
     )?;
+    tx.commit()?;
+    Ok(count)
+}
+
+fn lower_hex(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn snapshot_parent(root: &Path) -> Option<&Path> {
+    let digest = root.parent()?;
+    let trees = digest.parent()?;
+    (trees.file_name()? == "trees" && lower_hex(digest.file_name()?.to_str()?, 64)).then_some(trees)
+}
+
+fn snapshot_name<'a>(trees: &Path, root: &'a Path) -> rusqlite::Result<&'a str> {
+    let repo = root
+        .file_name()
+        .and_then(|v| v.to_str())
+        .ok_or_else(|| failure("invalid snapshot name"))?;
+    let digest = root
+        .parent()
+        .and_then(Path::file_name)
+        .ok_or_else(|| failure("invalid snapshot digest"))?;
+    if !trees.is_absolute()
+        || !trees.is_dir()
+        || snapshot_parent(root) != Some(trees)
+        || trees.canonicalize().map_err(failure)?.as_os_str() != trees.as_os_str()
+        || trees.join(digest).join(repo).as_os_str() != root.as_os_str()
+    {
+        return Err(failure(
+            "expected a real DQ_SNAPSHOT_ROOT/<64 lowercase hex>/<repo> directory",
+        ));
+    }
+    // An evicted tree can still be retired or replaced. Never follow a substituted link.
+    for path in [trees.join(digest).as_path(), root] {
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => (),
+            Ok(_) => return Err(failure("snapshot path is not a real directory")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(repo),
+            Err(e) => return Err(failure(e)),
+        }
+    }
+    if root.join(".git").try_exists().map_err(failure)? {
+        return Err(failure("cannot use a Git checkout as a snapshot"));
+    }
+    Ok(repo)
+}
+
+impl State {
+    fn managed(&self) -> bool {
+        self.origin.as_deref() == Some("snapshot")
+            || self
+                .root
+                .as_deref()
+                .and_then(|r| snapshot_parent(Path::new(r)))
+                .is_some()
+    }
+
+    fn check_snapshot(&self, trees: &Path, repo: &str) -> rusqlite::Result<()> {
+        // The original gateway used --repo for tracked-file snapshots.
+        let legacy = self.origin.as_deref() == Some("git")
+            && self.revision.as_deref() == Some("")
+            && self.cursor.is_some();
+        let old = self
+            .root
+            .as_deref()
+            .ok_or_else(|| failure("source has no root"))?;
+        if !self.local
+            || (!legacy && self.origin.as_deref() != Some("snapshot"))
+            || snapshot_name(trees, Path::new(old))? != repo
+        {
+            return Err(failure(format!("not a managed snapshot: {repo}")));
+        }
+        Ok(())
+    }
+}
+
+/// Scan an immutable tree under the configured snapshot root at a known revision.
+pub fn index_snapshot(
+    conn: &mut Connection,
+    trees: &Path,
+    root: &Path,
+    revision: &str,
+) -> rusqlite::Result<usize> {
+    if !lower_hex(revision, 40) {
+        return Err(failure("expected a 40-character lowercase hex revision"));
+    }
+    let repo = snapshot_name(trees, root)?;
+    if !root.is_dir() {
+        return Err(failure("new snapshot directory missing"));
+    }
+    let before = state(conn, repo)?;
+    if let Some(old) = &before {
+        old.check_snapshot(trees, repo)?;
+    }
+    refresh(
+        conn,
+        root,
+        repo,
+        Revision::Snapshot(revision),
+        before.as_ref(),
+    )
+}
+
+/// Retire only the exact published tree, including its graph rows.
+pub fn retire_snapshot(conn: &mut Connection, trees: &Path, root: &Path) -> rusqlite::Result<()> {
+    let repo = snapshot_name(trees, root)?;
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let old = state(&tx, repo)?.ok_or_else(|| failure("snapshot not found"))?;
+    old.check_snapshot(trees, repo)?;
+    if tx.execute(
+        "DELETE FROM sources WHERE name=? AND kind='code' AND root=?",
+        params![repo, root.to_str()],
+    )? != 1
+    {
+        return Err(failure("snapshot root changed"));
+    }
+    delete_code(&tx, repo, None)?;
     tx.commit()
 }
 
-/// Index a single repo from its working tree, always re-scanning (no HEAD-gate —
-/// working trees are dirty). Stores an empty `revision` so a later `index_all` over
-/// the clone cache always re-evaluates this repo rather than HEAD-skipping it.
+/// Working trees can change without a commit. Recheck fingerprints on every call.
+/// An empty revision marks a working tree that the clone cache cannot replace.
 /// Returns (repo_name, symbol_count).
 pub fn index_one(conn: &mut Connection, dir: &Path) -> rusqlite::Result<(String, usize)> {
-    let dir = dir.canonicalize().map_err(failure)?;
-    if !dir.is_dir() {
+    let root = dir.canonicalize().map_err(failure)?;
+    if !root.is_dir() {
         return Err(failure("expected a working tree directory"));
     }
-    let repo = dq_scan::repo_name_of(&dir);
-    let shard = dq_scan::index_repo(&dir);
-    let n = shard.records.len();
-    index_shard(conn, &repo, "", &shard)?;
+    let repo = dq_scan::repo_name_of(&root);
+    let before = state(conn, &repo)?;
+    if snapshot_parent(&root).is_some() || before.as_ref().is_some_and(State::managed) {
+        return Err(failure("use --snapshot to manage a snapshot source"));
+    }
+    if let Some(old) = &before {
+        if old.root.as_deref().map(Path::new) != Some(root.as_path()) {
+            return Err(failure(format!("working tree name already in use: {repo}")));
+        }
+    }
+    let n = refresh(conn, &root, &repo, Revision::Git(""), before.as_ref())?;
     Ok((repo, n))
+}
+
+/// Rescan one managed clone at its current committed revision.
+pub fn index_cached_repo(conn: &mut Connection, dir: &Path) -> rusqlite::Result<usize> {
+    cached_repo(conn, &dq_engine::paths::repo_cache_dir(), dir)
+}
+
+fn cached_repo(conn: &mut Connection, cache: &Path, dir: &Path) -> rusqlite::Result<usize> {
+    let git = dir.join(".git");
+    if !dir.is_absolute()
+        || dir.parent() != Some(cache)
+        || dir.canonicalize().map_err(failure)?.as_os_str() != dir.as_os_str()
+        || snapshot_parent(dir).is_some()
+        || !git.try_exists().map_err(failure)?
+        || git.is_symlink()
+    {
+        return Err(failure(
+            "expected a direct Git checkout in the DQ clone cache",
+        ));
+    }
+    let repo = dq_scan::repo_name_of(dir);
+    let before = state(conn, &repo)?;
+    if let Some(old) = &before {
+        if old.managed()
+            || old.revision.as_deref().is_none_or(str::is_empty)
+            || old.root.as_deref().map(Path::new) != Some(dir)
+        {
+            return Err(failure(format!(
+                "source does not belong to this cached clone: {repo}"
+            )));
+        }
+    }
+    let head = git_head(dir).ok_or_else(|| failure("cached repository has no HEAD"))?;
+    refresh(conn, dir, &repo, Revision::Git(&head), before.as_ref())
 }
 
 #[derive(Debug, Default)]
@@ -183,36 +576,37 @@ pub fn index_all(conn: &mut Connection, cache_root: &Path) -> rusqlite::Result<I
             continue;
         }
         let path = cache_root.join(entry.file_name());
+        if snapshot_parent(&path).is_some() {
+            stats.skipped += 1;
+            continue;
+        }
         on_disk.insert(dq_scan::repo_name_of(&path), path);
     }
 
     for (repo, dir) in &on_disk {
+        let before = state(conn, repo)?;
         let head = git_head(dir).unwrap_or_default();
-        let stored: Option<String> = conn
-            .query_row(
-                "SELECT coalesce(head_sha, '') FROM repos WHERE repo = ?1 AND root=?2",
-                params![repo, dir.display().to_string()],
-                |r| r.get(0),
-            )
-            .optional()?;
-        // Only skip on a real, matching HEAD. An empty head (no commits / git
-        // failure) is never a valid skip key, so such repos always re-index
-        // rather than being silently treated as "unchanged".
-        if stored.as_deref() == Some(head.as_str()) && !head.is_empty() {
+        if before.as_ref().is_some_and(|old| {
+            old.managed()
+                || old.root.as_deref().map(Path::new) != Some(dir)
+                || (!head.is_empty() && old.revision.as_deref() == Some(&head))
+        }) {
             stats.skipped += 1;
             continue;
         }
-        let shard = dq_scan::index_repo(dir);
-        index_shard(conn, repo, &head, &shard)?;
+        refresh(conn, dir, repo, Revision::Git(&head), before.as_ref())?;
         stats.indexed += 1;
     }
-
+    // Journal-backed installations retire sources via explicit operations.
+    if std::env::var_os("DQ_SYNC_ROOT").is_some() {
+        return Ok(stats);
+    }
     // Only a committed cache clone in this exact root can be pruned.
     // A working tree has an empty revision even when it lives in this directory.
     let tx = conn.transaction()?;
     let known = {
         let mut stmt =
-            tx.prepare("SELECT repo, root FROM repos WHERE head_sha != '' AND root IS NOT NULL")?;
+            tx.prepare("SELECT name, root FROM sources WHERE kind='code' AND origin_type='git' AND revision != '' AND root IS NOT NULL AND json_extract(meta,'$.dq_code') IS NULL")?;
         let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };

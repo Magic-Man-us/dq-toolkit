@@ -41,32 +41,26 @@ fn detect_lang(ext: &str) -> Option<Lang> {
     }
 }
 
-fn collect_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+fn collect_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     if depth > MAX_WALK_DEPTH {
-        return;
+        return Ok(());
     }
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return,
-    };
-    for entry in entries.flatten() {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
         let path = entry.path();
-        let name = match path.file_name().and_then(|n| n.to_str()) {
-            Some(n) => n,
-            None => continue,
-        };
-        let ftype = match entry.file_type() {
-            Ok(t) => t,
-            Err(_) => continue,
-        };
+        let ftype = entry.file_type()?;
         if ftype.is_symlink() {
             continue;
         }
         if ftype.is_dir() {
-            if SKIP_DIRS.contains(&name) {
+            if entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| SKIP_DIRS.contains(&name))
+            {
                 continue;
             }
-            collect_files(&path, depth + 1, out);
+            collect_files(&path, depth + 1, out)?;
         } else if ftype.is_file() {
             if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
                 if INDEX_EXTENSIONS.contains(&ext) {
@@ -75,11 +69,23 @@ fn collect_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
             }
         }
     }
+    Ok(())
+}
+
+/// Deletions require a complete inventory, including readable subdirectories.
+pub fn source_inventory(root: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    collect_files(root, 0, &mut files)?;
+    if root.to_str().is_none() || files.iter().any(|file| file.to_str().is_none()) {
+        return Err(std::io::Error::other("non-UTF-8 source path"));
+    }
+    files.sort();
+    Ok(files)
 }
 
 pub fn list_source_files(root: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    collect_files(root, 0, &mut files);
+    let _ = collect_files(root, 0, &mut files);
     files
 }
 
@@ -109,11 +115,7 @@ fn ref_kinds(lang: &Lang) -> &'static [&'static str] {
     }
 }
 
-pub fn scan_repo(root: &Path) -> ScanResult {
-    let mut files = Vec::new();
-    collect_files(root, 0, &mut files);
-    files.sort();
-
+pub fn scan_sources(sources: &BTreeMap<String, String>) -> std::io::Result<ScanResult> {
     let mut py = Parser::new();
     py.set_language(&tree_sitter_python::LANGUAGE.into())
         .expect("python grammar");
@@ -132,16 +134,14 @@ pub fn scan_repo(root: &Path) -> ScanResult {
 
     let mut modules: BTreeMap<String, ModuleEntry> = BTreeMap::new();
     let mut all_refs: Vec<RefEntry> = Vec::new();
-    for file in &files {
-        let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
-        let lang = match detect_lang(ext) {
-            Some(l) => l,
-            None => continue,
-        };
-        let source = match std::fs::read(file) {
-            Ok(s) => s,
-            Err(_) => continue,
-        };
+    for (rel, bytes) in sources {
+        let ext = Path::new(&rel)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("");
+        let lang = detect_lang(ext)
+            .ok_or_else(|| std::io::Error::other(format!("unsupported source path: {rel}")))?;
+        let source = bytes.as_bytes();
         let parser = match lang {
             Lang::Python => &mut py,
             Lang::Rust => &mut rs,
@@ -149,43 +149,37 @@ pub fn scan_repo(root: &Path) -> ScanResult {
             Lang::JavaScript => &mut js,
             Lang::Go => &mut go,
         };
-        let tree = match parser.parse(&source, None) {
-            Some(t) => t,
-            None => continue,
-        };
-        let rel = file
-            .strip_prefix(root)
-            .unwrap_or(file)
-            .display()
-            .to_string();
+        let tree = parser
+            .parse(source, None)
+            .ok_or_else(|| std::io::Error::other(format!("parser failed: {rel}")))?;
         let mut module = ModuleEntry::default();
         match lang {
-            Lang::Python => extract::scan_module(tree.root_node(), &source, &mut module),
-            Lang::Rust => extract_rust::scan_module(tree.root_node(), &source, &mut module),
+            Lang::Python => extract::scan_module(tree.root_node(), source, &mut module),
+            Lang::Rust => extract_rust::scan_module(tree.root_node(), source, &mut module),
             // The TypeScript extractor reads JavaScript trees as they are: TS extends the JS
             // grammar, so JS parses use the same node kinds minus the type-only ones.
             Lang::TypeScript | Lang::JavaScript => {
-                extract_ts::scan_module(tree.root_node(), &source, &mut module)
+                extract_ts::scan_module(tree.root_node(), source, &mut module)
             }
-            Lang::Go => extract_go::scan_module(tree.root_node(), &source, &mut module),
+            Lang::Go => extract_go::scan_module(tree.root_node(), source, &mut module),
         }
         all_refs.extend(refs::collect_refs(
             tree.root_node(),
-            &source,
+            source,
             ref_kinds(&lang),
-            &rel,
+            rel,
         ));
         if !module.functions.is_empty()
             || !module.classes.is_empty()
             || !module.constants.is_empty()
         {
-            modules.insert(rel, module);
+            modules.insert(rel.clone(), module);
         }
     }
-    ScanResult {
+    Ok(ScanResult {
         modules,
         refs: all_refs,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -203,7 +197,7 @@ mod tests {
         fs::write(dir.join("src/b.rs"), "pub fn bar() -> u8 { 1 }\n").unwrap();
         fs::write(dir.join("target/skip.py"), "def nope():\n    pass\n").unwrap();
 
-        let result = scan_repo(&dir);
+        let result = scan_sources(&crate::read_sources(&dir).unwrap()).unwrap();
         let modules = result.modules;
 
         assert!(modules.contains_key("src/a.py"));

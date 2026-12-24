@@ -71,6 +71,76 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 fn cmd_index(args: &[String]) {
+    if let [flag] = args {
+        if flag == "--init-snapshot-stage" {
+            let path = db_path();
+            if let Err(e) = std::fs::create_dir_all(dq_engine::paths::data_dir())
+                .and_then(|_| std::fs::File::create_new(&path))
+            {
+                eprintln!("Cannot create fresh snapshot stage: {e}");
+                std::process::exit(1);
+            }
+            let conn = query_or_exit(rusqlite::Connection::open(path), "open stage");
+            query_or_exit(db::migrate(&conn), "initialize snapshot stage");
+            return;
+        }
+    }
+    if args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--snapshot"
+                | "--revision"
+                | "--retire-snapshot"
+                | "--cached-repo"
+                | "--publish-snapshots"
+                | "--init-snapshot-stage"
+        )
+    }) {
+        let trees = || {
+            std::env::var_os("DQ_SNAPSHOT_ROOT")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    eprintln!("dq-sql index: set DQ_SNAPSHOT_ROOT to the absolute trees directory");
+                    std::process::exit(1);
+                })
+        };
+        match args {
+            [flag, path] if flag == "--publish-snapshots" => {
+                let mut conn =
+                    query_or_exit(db::open_current(&db_path()), "open snapshot destination");
+                query_or_exit(
+                    index::publish_snapshots(&mut conn, &trees(), path.as_ref()),
+                    "index --publish-snapshots",
+                );
+            }
+            [flag, dir] if flag == "--cached-repo" => {
+                let n = query_or_exit(
+                    index::index_cached_repo(&mut open_db(), dir.as_ref()),
+                    "index --cached-repo",
+                );
+                eprintln!("dq-sql index: {dir} — {n} symbols");
+            }
+            [flag, dir, rev, sha] if flag == "--snapshot" && rev == "--revision" => {
+                let n = query_or_exit(
+                    index::index_snapshot(&mut open_db(), &trees(), dir.as_ref(), sha),
+                    "index --snapshot",
+                );
+                eprintln!("dq-sql index: {dir} at {sha} — {n} symbols");
+            }
+            [flag, dir] if flag == "--retire-snapshot" => {
+                query_or_exit(
+                    index::retire_snapshot(&mut open_db(), &trees(), dir.as_ref()),
+                    "index --retire-snapshot",
+                );
+                eprintln!("dq-sql index: retired {dir}");
+            }
+            _ => {
+                eprintln!("Usage: dq-sql index --cached-repo <dir> | --snapshot <dir> --revision <sha> | --retire-snapshot <dir>");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let mut conn = open_db();
     if let Some(dir) = flag(args, "--repo") {
         match index::index_one(&mut conn, &PathBuf::from(dir)) {
@@ -720,6 +790,10 @@ fn usage() {
     eprintln!("dq-sql — SQLite-backed code + docs index (reads ~/.local/share/dq/code.db)");
     eprintln!();
     eprintln!("  dq-sql index [--root <dir>] [--repo <dir>]  Index the clone cache (default), or one working-tree repo (--repo, always rescans)");
+    eprintln!("  dq-sql index --cached-repo <dir>  Rescan a single cached checkout at HEAD");
+    eprintln!("  dq-sql index --init-snapshot-stage | --publish-snapshots <stage.db>  Create a stage or publish a prepared catalog delta");
+    eprintln!("  dq-sql index --snapshot <dir> --revision <sha>  Index an immutable tree under DQ_SNAPSHOT_ROOT");
+    eprintln!("  dq-sql index --retire-snapshot <dir>  Retire only the exact published tree");
     eprintln!(
         "  dq-sql rebuild [--docs-root <dir>] [--docs-only]  Reload docs and optionally scan clones"
     );

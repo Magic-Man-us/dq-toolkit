@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 
@@ -100,6 +101,106 @@ class Reliability(unittest.TestCase):
         result = self.call("dq-sql", "rebuild", check=False)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.sources("doc"), before)
+
+    def snapshot_tree(self, digest: str, repo: str = "sample") -> Path:
+        """Create a source tree independent of the working copy."""
+        trees = self.root / "trees"
+        self.env["DQ_SNAPSHOT_ROOT"] = str(trees)
+        tree = trees / (digest * 64) / repo
+        tree.mkdir(parents=True)
+        (tree / "main.js").write_text("function orchard() { return 42; }\n")
+        (tree / "code.py").write_text("class A:\n    def run(self): pass\n")
+        return tree
+
+    def test_snapshot_ownership(self) -> None:
+        """A failed replacement and stale retirement preserve the last tree."""
+        old = self.snapshot_tree("a")
+        new = self.snapshot_tree("b")
+        cmd = ("dq-sql", "index")
+        self.call(*cmd, "--snapshot", old, "--revision", "1" * 40)
+        before = self.sources("code")
+        self.assertGreaterEqual(before[0]["symbols"], 3)
+        (new / "code.py").write_bytes(b"\xff")
+        for args in (
+            ("--snapshot", new, "--revision", "2" * 40),
+            ("--snapshot", old, "--revision", "invalid"),
+            ("--retire-snapshot", new),
+            ("--repo", old),
+            ("--init-snapshot-stage",),
+        ):
+            self.assertNotEqual(
+                self.call(*cmd, *args, check=False).returncode, 0
+            )
+            self.assertEqual(self.sources("code"), before)
+        self.call(*cmd, "--retire-snapshot", old)
+        self.assertFalse(self.sources("code"))
+
+    def test_snapshot_batch(self) -> None:
+        """Publish a complete batch only against its original catalog."""
+        self.seed_docs()
+        self.call("dq-sql", "index", "--repo", self.repo)
+        docs = self.sources("doc")
+        code = self.sources("code")
+        tree = self.snapshot_tree("c")
+        stage = self.root / "stage"
+        original = self.env["XDG_DATA_HOME"]
+        self.env["XDG_DATA_HOME"] = str(stage)
+        self.call("dq-sql", "index", "--init-snapshot-stage")
+        batch = stage / "dq/code.db"
+        with closing(sqlite3.connect(batch)) as db, db:
+            db.execute("ATTACH DATABASE ? AS live", (str(self.db),))
+            db.execute("INSERT INTO sources SELECT * FROM live.sources")
+        self.call(
+            "dq-sql", "index", "--snapshot", tree, "--revision", "3" * 40
+        )
+        self.env["XDG_DATA_HOME"] = original
+        with closing(sqlite3.connect(batch)) as db, db:
+            db.execute("ATTACH DATABASE ? AS live", (str(self.db),))
+            db.executescript(
+                "CREATE TABLE baseline AS SELECT * FROM live.sources;"
+                "CREATE TABLE replacements(name TEXT PRIMARY KEY);"
+                "CREATE TABLE retirements(name TEXT PRIMARY KEY);"
+                "INSERT INTO replacements VALUES ('sample');"
+                "UPDATE sources SET record_count=999 WHERE name='sample';"
+            )
+        publish = ("dq-sql", "index", "--publish-snapshots", batch)
+        self.assertNotEqual(self.call(*publish, check=False).returncode, 0)
+        self.assertEqual(self.sources("code"), code)
+        with closing(sqlite3.connect(batch)) as db, db:
+            db.execute(
+                "UPDATE sources SET record_count="
+                "(SELECT count(*) FROM symbols WHERE repo='sample') "
+                "WHERE name='sample'"
+            )
+        self.call(*publish)
+        self.assertNotEqual(self.call(*publish, check=False).returncode, 0)
+        self.assertEqual(self.sources("doc"), docs)
+        self.assertEqual(len(self.sources("code")), 2)
+        with closing(sqlite3.connect(self.db)) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM edges e "
+                    "JOIN symbols a ON a.id=e.src "
+                    "JOIN symbols b ON b.id=e.dst_id "
+                    "WHERE a.repo='sample' AND b.repo='sample'"
+                ).fetchone(),
+                (1,),
+            )
+            self.assertEqual(
+                db.execute(
+                    "SELECT count(*) FROM symbols_fts "
+                    "WHERE symbols_fts MATCH 'orchard'"
+                ).fetchone(),
+                (1,),
+            )
+
+    def test_worker_unavailable(self) -> None:
+        """A missing configured worker must stop indexing."""
+        self.env["DQ_SYNC_ROOT"] = str(self.root / "missing")
+        result = self.call("dq-sql", "index", "--repo", self.repo, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("DQ_SYNC_ROOT", result.stderr)
+        self.assertFalse(self.sources("code"))
 
     def test_locked_index(self) -> None:
         """A temporary lock should preserve the index inode and contents."""

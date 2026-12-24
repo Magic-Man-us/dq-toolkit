@@ -102,7 +102,10 @@ fn cmd_rebuild(args: &[String]) {
     let stats = if args.iter().any(|a| a == "--docs-only") {
         index::IndexStats::default()
     } else {
-        query_or_exit(index::index_all(&mut conn, &repo_cache_dir()), "rebuild(code)")
+        query_or_exit(
+            index::index_all(&mut conn, &repo_cache_dir()),
+            "rebuild(code)",
+        )
     };
     let root = dq_sql::docs::docs_root(flag(args, "--docs-root"));
     match dq_sql::docs::load_docsets(&mut conn, &root) {

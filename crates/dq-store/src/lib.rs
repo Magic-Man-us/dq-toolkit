@@ -4,3 +4,4 @@ mod embedding;
 pub mod io;
 pub mod symbols;
 pub mod vectors;
+pub mod projection;

@@ -130,6 +130,22 @@ fn clone_or_pull(r: &GhRepo, cache: &Path) -> bool {
 }
 
 pub fn refresh(full: bool) -> Result<(), String> {
+    if let Some(mut worker) = dq_engine::worker::command("dq_sync")? {
+        worker
+            .args(["repos", "--cache"])
+            .arg(dq_engine::paths::repo_cache_dir());
+        if full {
+            worker.arg("--force");
+        }
+        let status = worker
+            .status()
+            .map_err(|e| format!("cannot launch repository worker: {e}"))?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(format!("repository sync failed ({status})"))
+        };
+    }
     let cache = dq_engine::paths::repo_cache_dir();
     std::fs::create_dir_all(&cache)
         .map_err(|e| format!("cannot create {}: {e}", cache.display()))?;

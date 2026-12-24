@@ -9,6 +9,7 @@ pub(crate) mod rst;
 mod source;
 pub(crate) mod splitter;
 mod tree;
+mod worker;
 
 fn main() {
     let all_args: Vec<String> = std::env::args().skip(1).collect();
@@ -61,6 +62,14 @@ fn run_refresh(args: &[String]) {
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
         print_usage();
         return;
+    }
+    match worker::refresh(args) {
+        Ok(Some(code)) => std::process::exit(code),
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("refresh: {e}");
+            std::process::exit(1);
+        }
     }
     let mut flags = args.iter();
     while let Some(flag) = flags.next() {

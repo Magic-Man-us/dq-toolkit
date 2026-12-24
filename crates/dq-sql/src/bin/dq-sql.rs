@@ -3,8 +3,15 @@ mod feedback;
 use dq_engine::paths::{db_path, repo_cache_dir};
 use dq_sql::session;
 use dq_sql::{db, index, query, vectors};
-use feedback::checked;
+
 use std::path::PathBuf;
+
+fn checked<T>(r: Result<T, impl std::fmt::Display>) -> T {
+    r.unwrap_or_else(|e| {
+        eprintln!("dq-sql: {e}");
+        std::process::exit(1)
+    })
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -20,7 +27,17 @@ fn main() {
     match args[0].as_str() {
         "index" => cmd_index(&args[1..]),
         "rebuild" => cmd_rebuild(&args[1..]),
-        "embed" => cmd_embed(),
+        "embed" if args[1..] == ["--projection"] => {
+            checked(dq_store::projection::consume(
+                &mut open_db(),
+                std::io::stdin().lock(),
+            ));
+        }
+        "embed" if args.len() == 1 => cmd_embed(),
+        "embed" => {
+            eprintln!("Usage: dq-sql embed [--projection]");
+            std::process::exit(2);
+        }
         "def" => cmd_def(&args[1..], json),
         "refs" => cmd_refs(&args[1..], json),
         op @ ("get-citations" | "resolve-records" | "annotate-records" | "recall-records"
@@ -168,6 +185,37 @@ fn cmd_index(args: &[String]) {
 }
 
 fn cmd_rebuild(args: &[String]) {
+    if let Some(mut worker) = checked(dq_engine::worker::command("dq_sync")) {
+        worker.arg("rebuild");
+        let docs_only = args.iter().any(|a| a == "--docs-only");
+        let options: Vec<_> = args
+            .iter()
+            .filter(|a| *a != "--docs-only")
+            .map(String::as_str)
+            .collect();
+        match options.as_slice() {
+            [] => {
+                if let Some(root) = std::env::var_os("DQ_DOCS_ROOT").filter(|p| !p.is_empty()) {
+                    worker.arg("--docs-root").arg(root);
+                }
+            }
+            ["--docs-root", root] if !root.is_empty() && !root.starts_with('-') => {
+                worker.args(&options);
+            }
+            _ => {
+                eprintln!("Usage: dq-sql rebuild [--docs-only] [--docs-root <dir>]");
+                std::process::exit(2);
+            }
+        }
+        let status = checked(worker.status().map_err(|e| format!("rebuild: {e}")));
+        if !status.success() {
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        if !docs_only {
+            cmd_index(&[]);
+        }
+        return;
+    }
     let mut conn = open_db();
     let stats = if args.iter().any(|a| a == "--docs-only") {
         index::IndexStats::default()
@@ -790,6 +838,7 @@ fn usage() {
     eprintln!("dq-sql — SQLite-backed code + docs index (reads ~/.local/share/dq/code.db)");
     eprintln!();
     eprintln!("  dq-sql index [--root <dir>] [--repo <dir>]  Index the clone cache (default), or one working-tree repo (--repo, always rescans)");
+    eprintln!("  dq-sql embed --projection  Apply a JSON array of page updates and checkpoints from stdin");
     eprintln!("  dq-sql index --cached-repo <dir>  Rescan a single cached checkout at HEAD");
     eprintln!("  dq-sql index --init-snapshot-stage | --publish-snapshots <stage.db>  Create a stage or publish a prepared catalog delta");
     eprintln!("  dq-sql index --snapshot <dir> --revision <sha>  Index an immutable tree under DQ_SNAPSHOT_ROOT");

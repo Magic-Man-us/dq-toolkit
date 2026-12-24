@@ -390,14 +390,25 @@ fn cmd_refs(args: &[String], json: bool) {
     let name = match name {
         Some(n) => n,
         None => {
-            eprintln!("usage: dq-sql refs <name> [--site r]");
+            eprintln!("usage: dq-sql refs <name> [--site r] [--limit n]");
             std::process::exit(1);
         }
     };
-    let context = args.iter().any(|a| a == "--context");
+    let mut options = args.iter().take_while(|a| *a != "--");
+    let context = options.clone().any(|a| a == "--context");
+    let limit = if options.any(|a| a == "--limit") {
+        Some(checked(
+            options
+                .next()
+                .and_then(|s| s.parse().ok())
+                .ok_or("--limit must be a positive 32-bit integer"),
+        ))
+    } else {
+        None
+    };
     let conn = open_db();
-    let rows = query_or_exit(
-        query::refs(&conn, &name, flag(args, "--site"), context),
+    let (rows, truncated) = query_or_exit(
+        query::refs_page(&conn, &name, flag(args, "--site"), context, limit),
         "refs",
     );
     let json_rows: Vec<serde_json::Value> = rows
@@ -424,12 +435,22 @@ fn cmd_refs(args: &[String], json: bool) {
             ]
         })
         .collect();
-    output(
-        json,
-        &["repo", "path", "line", "col", "text"],
-        &json_rows,
-        &table_rows,
-    );
+    if json && limit.is_some() {
+        println!(
+            "{}",
+            serde_json::json!({"results":json_rows, "truncated":truncated})
+        );
+    } else {
+        output(
+            json,
+            &["repo", "path", "line", "col", "text"],
+            &json_rows,
+            &table_rows,
+        );
+        if truncated {
+            eprintln!("More references available. Increase or omit --limit to see them.");
+        }
+    }
     let repos: Vec<String> = rows.iter().map(|r| r.repo.clone()).collect();
     if let Some(note) = query::freshness_note(&conn, &repos) {
         eprintln!("{note}");
@@ -870,7 +891,7 @@ fn usage() {
     eprintln!("  dq-sql get <url> [--json]      Fetch a record's full body by url");
     eprintln!("  dq-sql fetch <url> [--json]    Live-fetch a doc page (only a url already indexed as a doc record)");
     eprintln!("  dq-sql def <name> [--json]");
-    eprintln!("  dq-sql refs <name> [--site r] [--context] [--json]");
+    eprintln!("  dq-sql refs <name> [--site r] [--limit n] [--context] [--json]");
     eprintln!("  dq-sql grep <regex> [--lang L] [--site r] [-k n] [--json]");
     eprintln!("  dq-sql ast <ts-query> --lang L [--site r] [-k n] [--json]");
     eprintln!("  dq-sql manifest [--json]");

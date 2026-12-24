@@ -172,6 +172,11 @@ fn tool_search(args: &Value) -> Result<Value, EngineError> {
 fn tool_refs(args: &Value) -> Result<Value, EngineError> {
     let name = require_str(args, "name")?;
     let mut flags: Vec<String> = Vec::new();
+    if let Some(value) = args.get("limit") {
+        let limit = serde_json::from_value::<std::num::NonZeroU32>(value.clone())
+            .map_err(|_| EngineError("limit must be a positive 32-bit integer".into()))?;
+        flags.extend(["--limit".into(), limit.to_string()]);
+    }
     if let Some(site) = str_arg(args, "site") {
         flags.extend(["--site".into(), site]);
     }
@@ -613,12 +618,13 @@ fn all_definitions() -> Value {
         },
         {
             "name": "find_references",
-            "description": "Find references/callers of a symbol by exact name; site scopes to one repo. context=true reads each call-site's source line into `text` (one file read per referenced file).",
+            "description": "Find exact symbol references, optionally scoped to one repo. With limit, truncated indicates more results. context=true reads only returned source lines.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "name": { "type": "string", "minLength": 1, "description": "Exact symbol name" },
                     "site": optional_site(),
+                    "limit": { "type": "integer", "minimum": 1, "maximum": u32::MAX, "description": "Maximum references to return. Omit for all." },
                     "context": { "type": "boolean", "default": false, "description": "Read each call-site's source line into `text`" }
                 },
                 "required": ["name"]

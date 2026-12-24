@@ -48,6 +48,36 @@ fn stdio_reads_commits_and_recovers_from_errors_without_a_cli_binary() {
         let first = call("get_record", read.clone()).unwrap();
         assert_eq!(first["results"][0]["body"], "one");
         assert!(first["note"].as_str().unwrap().contains("widget (stale"));
+        db.execute_batch(
+            "INSERT INTO refs(name,repo,path,line,col) VALUES
+                ('alpha','widget','b.rs',1,3), ('alpha','widget','a.rs',1,2),
+                ('alpha','other','z.rs',1,1)",
+        )
+        .unwrap();
+        let refs = |limit| json!({"name":"alpha","site":"widget","limit":limit});
+        let page = call("find_references", refs(1)).unwrap();
+        assert_eq!(page["truncated"], true);
+        assert_eq!(page["results"].as_array().unwrap().len(), 1);
+        assert_eq!(page["results"][0]["path"], "a.rs");
+        assert!(page["note"].as_str().unwrap().contains("widget (stale"));
+        assert_eq!(
+            call("find_references", refs(2)).unwrap()["truncated"],
+            false
+        );
+        let all = call("find_references", json!({"name":"alpha"})).unwrap();
+        assert_eq!(all["results"].as_array().unwrap().len(), 3);
+        assert!(all.get("truncated").is_none());
+        for limit in [
+            json!(0),
+            json!(-1),
+            json!(true),
+            json!("1"),
+            json!(1.5),
+            json!(null),
+            json!(4294967296u64),
+        ] {
+            assert!(call("find_references", json!({"name":"alpha","limit":limit})).is_err());
+        }
         assert!(call("grep_source", json!({"pattern":"["})).is_err());
         db.execute_batch("UPDATE symbols SET body='two';").unwrap();
         let next = call("get_record", read).unwrap();

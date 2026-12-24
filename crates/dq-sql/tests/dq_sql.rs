@@ -70,6 +70,17 @@ fn end_to_end_index_then_query() {
     );
 
     let refs = run(&["refs", "alpha_beta", "--json"]);
+    let page = run(&["refs", "alpha_beta", "--limit", "1", "--context", "--json"]);
+    let limited: serde_json::Value = serde_json::from_slice(&page.stdout).unwrap();
+    assert_eq!(limited["results"].as_array().unwrap().len(), 1);
+    assert!(limited["results"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("alpha_beta"));
+    assert!(!run(&["refs", "alpha_beta", "--limit"]).status.success());
+    assert!(!run(&["refs", "alpha_beta", "--limit", "0"])
+        .status
+        .success());
     assert!(
         String::from_utf8_lossy(&refs.stdout).contains("main.rs"),
         "refs: {}",

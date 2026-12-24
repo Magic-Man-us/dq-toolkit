@@ -82,8 +82,19 @@ impl Session {
                         );
                     }
                 }
+                let mut more = None;
                 if name != "goto_definition" {
-                    for r in query::refs(&tx, symbol, site, context)? {
+                    let limit = if name == "find_references" {
+                        args.get("limit")
+                            .map(|v| serde_json::from_value::<std::num::NonZeroU32>(v.clone()))
+                            .transpose()
+                            .map_err(|_| "limit must be a positive 32-bit integer")?
+                    } else {
+                        None
+                    };
+                    let (page, truncated) = query::refs_page(&tx, symbol, site, context, limit)?;
+                    more = limit.map(|_| truncated);
+                    for r in page {
                         repos.push(r.repo.clone());
                         let mut row = json!(r);
                         row["name"] = json!(symbol);
@@ -92,7 +103,10 @@ impl Session {
                 }
                 match name {
                     "goto_definition" => json!({"results":defs}),
-                    "find_references" => json!({"results":refs}),
+                    "find_references" => match more {
+                        Some(truncated) => json!({"results": refs, "truncated": truncated}),
+                        None => json!({"results": refs}),
+                    },
                     _ => {
                         let total = refs.len();
                         if !matches!(args.get("max_refs"), Some(Value::Null)) {

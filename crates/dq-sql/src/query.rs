@@ -218,6 +218,18 @@ pub fn refs(
     site: Option<&str>,
     context: bool,
 ) -> rusqlite::Result<Vec<Ref>> {
+    refs_page(conn, name, site, context, None).map(|(rows, _)| rows)
+}
+
+/// Fetch one extra row to report truncation before loading source lines.
+pub fn refs_page(
+    conn: &Connection,
+    name: &str,
+    site: Option<&str>,
+    context: bool,
+    limit: Option<std::num::NonZeroU32>,
+) -> rusqlite::Result<(Vec<Ref>, bool)> {
+    let fetch = limit.map_or(-1, |n| i64::from(n.get()) + 1);
     let map = |r: &rusqlite::Row| -> rusqlite::Result<Ref> {
         Ok(Ref {
             repo: r.get(0)?,
@@ -229,22 +241,26 @@ pub fn refs(
     };
     let mut refs: Vec<Ref> = match site {
         Some(s) => {
-            let mut stmt = conn.prepare("SELECT repo, path, line, col FROM refs WHERE name = ?1 AND repo = ?2 ORDER BY path, line")?;
-            let rows = stmt.query_map(params![name, s], map)?;
+            let mut stmt = conn.prepare("SELECT repo, path, line, col FROM refs WHERE name = ?1 AND repo = ?2 ORDER BY path, line, col LIMIT ?3")?;
+            let rows = stmt.query_map(params![name, s, fetch], map)?;
             rows.collect::<rusqlite::Result<Vec<Ref>>>()?
         }
         None => {
             let mut stmt = conn.prepare(
-                "SELECT repo, path, line, col FROM refs WHERE name = ?1 ORDER BY repo, path, line",
+                "SELECT repo, path, line, col FROM refs WHERE name = ?1 ORDER BY repo, path, line, col LIMIT ?2",
             )?;
-            let rows = stmt.query_map(params![name], map)?;
+            let rows = stmt.query_map(params![name, fetch], map)?;
             rows.collect::<rusqlite::Result<Vec<Ref>>>()?
         }
     };
+    let truncated = limit.is_some_and(|n| refs.len() > n.get() as usize);
+    if truncated {
+        refs.pop();
+    }
     if context {
         attach_ref_context(conn, &mut refs);
     }
-    Ok(refs)
+    Ok((refs, truncated))
 }
 
 /// Read each ref's 1-based source line from `root/path` and set `Ref::text`.

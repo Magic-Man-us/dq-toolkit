@@ -8,6 +8,12 @@ on:
     paths:
       - .github/workflows/publish.yml
       - pyproject.toml
+      - .claude-plugin/plugin.json
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+      - config/doc_sets.toml
+      - data/**
       - python/**
       - scripts/test-wheel.py
 

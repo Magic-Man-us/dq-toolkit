@@ -15,7 +15,7 @@ use std::ffi::{c_char, c_int};
 // binaries would treat as foreign.
 const ACTIVE_MODEL: &str = "@active-model-v1";
 
-pub(crate) fn active_model(conn: &Connection) -> rusqlite::Result<Option<String>> {
+pub fn active_model(conn: &Connection) -> rusqlite::Result<Option<String>> {
     conn.query_row(
         "SELECT CAST(vec AS TEXT) FROM embed_cache WHERE key=?",
         [ACTIVE_MODEL],
@@ -121,7 +121,18 @@ pub fn sync(
     embedder: Option<&Embedder>,
 ) -> rusqlite::Result<SyncStats> {
     let tx = conn.transaction()?;
-    let previous = active_model(&tx)?;
+    let stats = sync_in(&tx, model, embedder)?;
+    tx.commit()?;
+    Ok(stats)
+}
+
+/// Refresh the vector set inside the same transaction as a caller's checkpoint.
+pub fn sync_in(
+    tx: &rusqlite::Transaction<'_>,
+    model: &str,
+    embedder: Option<&Embedder>,
+) -> rusqlite::Result<SyncStats> {
+    let previous = active_model(tx)?;
     let model = match embedder {
         Some(emb) => {
             let fingerprint = emb.fingerprint();
@@ -142,7 +153,7 @@ pub fn sync(
         rows.collect::<rusqlite::Result<_>>()?
     };
     // (id, repo, cache key, text) for every doc row lacking a vector.
-    let mut todo: Vec<(i64, String, String, String)> = Vec::new();
+    let mut todo: Vec<Pending> = Vec::new();
     let mut live_keys: HashSet<String> = HashSet::new();
     let mut stats = SyncStats::default();
     {
@@ -162,54 +173,7 @@ pub fn sync(
             }
         }
     }
-    let mut vecs: HashMap<String, Vec<u8>> = HashMap::new();
-    {
-        let mut s = tx.prepare("SELECT vec FROM embed_cache WHERE key = ?")?;
-        for (_, _, key, _) in &todo {
-            if vecs.contains_key(key) {
-                continue;
-            }
-            match s.query_row([key], |r| r.get::<_, Vec<u8>>(0)) {
-                Ok(v) if v.len() == DIM * 4 => {
-                    vecs.insert(key.clone(), v);
-                }
-                Ok(_) | Err(rusqlite::Error::QueryReturnedNoRows) => {}
-                Err(e) => return Err(e),
-            }
-        }
-    }
-    let cached_keys: HashSet<String> = vecs.keys().cloned().collect();
-    if let Some(emb) = embedder {
-        let mut put = tx.prepare("INSERT OR REPLACE INTO embed_cache(key, vec) VALUES (?, ?)")?;
-        for (_, _, key, text) in &todo {
-            if vecs.contains_key(key) {
-                continue;
-            }
-            let v = emb
-                .encode_query(text)
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
-            let blob = to_blob(&v);
-            put.execute(params![key, blob])?;
-            vecs.insert(key.clone(), blob);
-        }
-    }
-    {
-        let mut ins =
-            tx.prepare("INSERT INTO symbols_vec(rowid, repo, embedding) VALUES (?, ?, ?)")?;
-        for (id, repo, key, _) in &todo {
-            match vecs.get(key) {
-                Some(blob) => {
-                    ins.execute(params![id, repo, blob])?;
-                    if cached_keys.contains(key) {
-                        stats.cached += 1;
-                    } else {
-                        stats.embedded += 1;
-                    }
-                }
-                None => stats.missing += 1,
-            }
-        }
-    }
+    fill(tx, &todo, embedder, &mut stats)?;
     if embedder.is_some() {
         let stale: Vec<String> = {
             let mut s = tx.prepare("SELECT key FROM embed_cache")?;
@@ -223,7 +187,6 @@ pub fn sync(
             del.execute([k])?;
         }
     }
-    tx.commit()?;
     Ok(stats)
 }
 
@@ -233,11 +196,6 @@ pub fn sync(
 /// index and costs tens of milliseconds. A sync embeds every doc row it can, so one
 /// row stands for its set.
 pub fn has_vectors(conn: &Connection, site: Option<&str>) -> bool {
-    let site = if site.and_then(crate::docs::pydantic_category).is_some() {
-        Some("pydantic")
-    } else {
-        site
-    };
     let id: rusqlite::Result<i64> = match site {
         Some(s) => conn.query_row(
             "SELECT id FROM symbols WHERE repo = ? AND kind = 'doc' LIMIT 1",
@@ -272,7 +230,7 @@ pub fn knn(
 }
 
 /// Restrict eligible row IDs inside vec0 before selecting nearest neighbors.
-pub(crate) fn knn_filtered(
+pub fn knn_filtered(
     conn: &Connection,
     query: &[f32],
     site: Option<&str>,
@@ -295,6 +253,89 @@ pub(crate) fn knn_filtered(
     let mut st = conn.prepare(&sql)?;
     let ids = st.query_map(args.as_slice(), |r| r.get(0))?;
     ids.collect()
+}
+
+/// A missing document vector with its row ID, partition, cache key and input.
+pub type Pending = (i64, String, String, String);
+
+/// Fill a batch of missing vectors, reusing cached results for repeated text.
+pub fn fill(
+    tx: &rusqlite::Transaction<'_>,
+    todo: &[Pending],
+    embedder: Option<&Embedder>,
+    stats: &mut SyncStats,
+) -> rusqlite::Result<()> {
+    let mut vecs: HashMap<String, Vec<u8>> = HashMap::new();
+    {
+        let mut s = tx.prepare("SELECT vec FROM embed_cache WHERE key = ?")?;
+        for (_, _, key, _) in todo {
+            if vecs.contains_key(key) {
+                continue;
+            }
+            match s.query_row([key], |r| r.get::<_, Vec<u8>>(0)) {
+                Ok(v) if v.len() == DIM * 4 => {
+                    vecs.insert(key.clone(), v);
+                }
+                Ok(_) | Err(rusqlite::Error::QueryReturnedNoRows) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    let cached_keys: HashSet<String> = vecs.keys().cloned().collect();
+    if let Some(emb) = embedder {
+        let mut put = tx.prepare("INSERT OR REPLACE INTO embed_cache(key, vec) VALUES (?, ?)")?;
+        for (_, _, key, text) in todo {
+            if vecs.contains_key(key) {
+                continue;
+            }
+            let v = emb
+                .encode_query(text)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
+            let blob = to_blob(&v);
+            put.execute(params![key, blob])?;
+            vecs.insert(key.clone(), blob);
+        }
+    }
+    {
+        let mut ins =
+            tx.prepare("INSERT INTO symbols_vec(rowid, repo, embedding) VALUES (?, ?, ?)")?;
+        for (id, repo, key, _) in todo {
+            match vecs.get(key) {
+                Some(blob) => {
+                    ins.execute(params![id, repo, blob])?;
+                    if cached_keys.contains(key) {
+                        stats.cached += 1;
+                    } else {
+                        stats.embedded += 1;
+                    }
+                }
+                None => stats.missing += 1,
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Page ordered (symbol ID, URL) rows. The closest row owns a repeated URL.
+pub fn distinct_page(
+    rows: &mut rusqlite::Rows<'_>,
+    offset: usize,
+    limit: usize,
+) -> rusqlite::Result<(Vec<i64>, i64)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut total = 0;
+    let mut page = Vec::new();
+    while let Some(row) = rows.next()? {
+        let url: String = row.get(1)?;
+        if !url.is_empty() && !seen.insert(url) {
+            continue;
+        }
+        if total >= offset && page.len() < limit {
+            page.push(row.get(0)?);
+        }
+        total += 1;
+    }
+    Ok((page, total as i64))
 }
 
 #[cfg(test)]

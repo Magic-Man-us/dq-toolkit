@@ -1,21 +1,22 @@
-pub mod datadir;
-pub mod extract;
-pub mod extract_go;
-pub mod extract_rust;
-pub mod extract_ts;
+//! Extract source symbols and references, build repository shards and sync checkouts.
+mod extract;
+mod extract_go;
+mod extract_rust;
+mod extract_ts;
 pub mod navindex;
 pub mod rawsearch;
-pub mod refs;
-pub mod schema;
+mod refs;
+mod schema;
 pub mod shard;
-pub mod slice;
+mod slice;
 pub mod sync;
-pub mod tsutil;
-pub mod walk;
+mod tsutil;
+mod walk;
 
 use std::path::Path;
 
-pub fn is_github_remote(remote: Option<&str>) -> bool {
+#[cfg(test)]
+fn is_github_remote(remote: Option<&str>) -> bool {
     let Some(r) = remote else { return false };
     let after_scheme = r.split("://").last().unwrap_or(r);
     let host_part = match after_scheme.split_once(':') {
@@ -27,19 +28,22 @@ pub fn is_github_remote(remote: Option<&str>) -> bool {
     host == "github.com" || host.ends_with(".github.com")
 }
 
-pub fn default_workers() -> usize {
+fn default_workers() -> usize {
     let cores = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4);
     // Background SessionStart work sets DQ_MAX_THREADS to stay off the user's cores; a
     // user-initiated run leaves it unset and uses every core.
-    match std::env::var("DQ_MAX_THREADS").ok().and_then(|v| v.parse::<usize>().ok()) {
+    match std::env::var("DQ_MAX_THREADS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+    {
         Some(cap) if cap >= 1 => cap.min(cores),
         _ => cores,
     }
 }
 
-pub fn par_each<T, F>(items: &[T], workers: usize, f: F)
+fn par_each<T, F>(items: &[T], workers: usize, f: F)
 where
     T: Sync,
     F: Fn(&T) + Sync,
@@ -64,7 +68,7 @@ where
     });
 }
 
-pub fn git_remote_of(root: &Path) -> Option<String> {
+fn git_remote_of(root: &Path) -> Option<String> {
     // A linked worktree or submodule stores `.git` as a FILE (`gitdir: ...`)
     // rather than a directory, so `.git/config` won't resolve here and the repo
     // stays in the local view only. Normal clones have a real `.git/config`.
@@ -94,26 +98,51 @@ pub fn repo_name_of(root: &Path) -> String {
         .to_string()
 }
 
+pub use walk::source_inventory;
+
+/// Read a complete inventory once so definitions and text refer to identical bytes.
+pub fn read_sources(root: &Path) -> std::io::Result<std::collections::BTreeMap<String, String>> {
+    source_inventory(root)?
+        .into_iter()
+        .map(|file| {
+            let rel = file.strip_prefix(root).map_err(std::io::Error::other)?;
+            Ok((rel.display().to_string(), std::fs::read_to_string(&file)?))
+        })
+        .collect()
+}
+
+/// Best-effort scanner for callers that do not publish a durable index.
 pub fn index_repo(root: &Path) -> shard::Shard {
-    let scan = walk::scan_repo(root);
+    let sources = walk::list_source_files(root)
+        .into_iter()
+        .filter_map(|path| {
+            let name = path.strip_prefix(root).ok()?.to_str()?.to_owned();
+            Some((name, std::fs::read_to_string(path).ok()?))
+        })
+        .collect();
+    index_sources(root, &sources).expect("supported files from the scanner inventory")
+}
+
+/// Extract a shard from a complete snapshot or a batch of changed source files.
+pub fn index_sources(
+    root: &Path,
+    sources: &std::collections::BTreeMap<String, String>,
+) -> std::io::Result<shard::Shard> {
+    let scan = walk::scan_sources(sources)?;
     let site = repo_name_of(root);
     let mut records = Vec::new();
     let mut defs = Vec::new();
     let mut metas = Vec::new();
     let mut edges = Vec::new();
     for (rel, module) in &scan.modules {
-        let source_path = root.join(rel);
-        let source = match std::fs::read_to_string(&source_path) {
-            Ok(s) => s,
-            Err(_) => continue,
-        };
-        let slice = slice::module_to_records(&source, module, rel, &site);
+        let source = &sources[rel];
+        let slice = slice::module_to_records(source, module, rel, &site);
         records.extend(slice.records);
         defs.extend(slice.defs);
         metas.extend(slice.metas);
         edges.extend(slice.edges);
     }
-    shard::Shard {
+    Ok(shard::Shard {
         git_remote: git_remote_of(root),
         root: root.to_path_buf(),
         records,
@@ -121,7 +150,7 @@ pub fn index_repo(root: &Path) -> shard::Shard {
         refs: scan.refs,
         metas,
         edges,
-    }
+    })
 }
 
 #[cfg(test)]

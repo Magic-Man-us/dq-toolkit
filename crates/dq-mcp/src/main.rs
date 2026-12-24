@@ -6,6 +6,8 @@
 //! Only `fetch_doc_page` requests content from an indexed public URL.
 
 mod dq;
+mod hints;
+mod resources;
 mod tools;
 
 use dq::EngineError;
@@ -28,7 +30,16 @@ find-references; `grep_source`/`ast_query` are regex and tree-sitter search over
 result carries a `note` when a queried source is stale — relay it.";
 
 fn main() {
+    if std::env::args_os().skip(1).eq(["--version"]) {
+        println!("{} {}", env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if std::env::var_os("DQ_MCP_PROFILE").is_some() && !tools::reader_mode() {
+        eprintln!("dq-mcp: unsupported DQ_MCP_PROFILE");
+        std::process::exit(2);
+    }
     let mut session = Session::default();
+    let mut hints = tools::reader_mode().then(hints::Hints::local);
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = stdout.lock();
@@ -45,9 +56,15 @@ fn main() {
                 continue;
             }
         };
-        if let Some(response) = guard(&message, |msg| handle(msg, &mut session)) {
+        if let Some(response) = guard(&message, |msg| handle(msg, &mut session, hints.as_mut())) {
             write_message(&mut out, &response);
+            if let Some(hints) = &mut hints {
+                hints.flush_due();
+            }
         }
+    }
+    if let Some(hints) = &mut hints {
+        hints.flush();
     }
 }
 
@@ -74,7 +91,11 @@ fn write_message(out: &mut impl Write, message: &Value) {
 
 /// Dispatch one JSON-RPC message. Returns the response, or `None` for
 /// notifications (no `id`) and anything we intentionally don't answer.
-fn handle(message: &Value, session: &mut Session) -> Option<Value> {
+fn handle(
+    message: &Value,
+    session: &mut Session,
+    hints: Option<&mut hints::Hints>,
+) -> Option<Value> {
     let method = message.get("method").and_then(Value::as_str)?;
     let id = message.get("id").cloned();
     let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -82,11 +103,19 @@ fn handle(message: &Value, session: &mut Session) -> Option<Value> {
     match method {
         "initialize" => Some(success(id.unwrap_or(Value::Null), initialize(&params))),
         "ping" => Some(success(id.unwrap_or(Value::Null), json!({}))),
+        "resources/list" => Some(success(id?, resources::list())),
+        "resources/templates/list" => Some(success(id?, resources::templates())),
+        "resources/read" => Some(resources::read(id?, &params, session)),
         "tools/list" => Some(success(
             id.unwrap_or(Value::Null),
             json!({ "tools": tools::definitions() }),
         )),
-        "tools/call" => Some(tools_call(id.unwrap_or(Value::Null), &params, session)),
+        "tools/call" => Some(tools_call(
+            id.unwrap_or(Value::Null),
+            &params,
+            session,
+            hints,
+        )),
         // Notifications (initialized, cancelled, …) and unknown notifications: ignore.
         _ if id.is_none() => None,
         other => Some(error(
@@ -104,13 +133,20 @@ fn initialize(params: &Value) -> Value {
         .unwrap_or(PROTOCOL_VERSION);
     json!({
         "protocolVersion": version,
-        "capabilities": { "tools": {} },
+        "capabilities": { "tools": {}, "resources": {} },
         "serverInfo": { "name": "dq", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": INSTRUCTIONS,
+        "instructions": if tools::reader_mode() {
+            "Search the shared index with search_index, search_pydantic and scan_pydantic. Follow section URLs with get_records and relay freshness notes."
+        } else { INSTRUCTIONS },
     })
 }
 
-fn tools_call(id: Value, params: &Value, session: &mut Session) -> Value {
+fn tools_call(
+    id: Value,
+    params: &Value,
+    session: &mut Session,
+    hints: Option<&mut hints::Hints>,
+) -> Value {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return error(id, -32602, "tools/call: missing tool name");
     };
@@ -119,12 +155,22 @@ fn tools_call(id: Value, params: &Value, session: &mut Session) -> Value {
 
     // Per MCP, a tool's own failure is a result with isError=true, not a
     // protocol-level error — the model sees the message and can adapt.
-    match tools::dispatch(session, name, args) {
-        Ok(result) => success(
+    let start = std::time::Instant::now();
+    let reply = tools::dispatch(session, name, args).and_then(|result| {
+        let text = tools::encode(&result)?;
+        if let Some(hints) = hints {
+            hints.record(name, &result);
+        }
+        Ok(text)
+    });
+    match reply {
+        Ok(text) => success(
             id,
             json!({
-                "content": [{ "type": "text", "text": serde_json::to_string(&result).unwrap_or_default() }],
+                "content": [{ "type": "text", "text": text }],
                 "isError": false,
+                "_meta":{"dq_worker_us":start.elapsed().as_micros() as u64,
+                         "dq_cache_hit":name=="search_index" && session.cache_hit()},
             }),
         ),
         Err(EngineError(message)) => success(
@@ -138,7 +184,9 @@ fn tools_call(id: Value, params: &Value, session: &mut Session) -> Value {
 }
 
 fn success(id: Value, result: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+    let mut response = json!({ "jsonrpc": "2.0", "id": id });
+    response["result"] = result;
+    response
 }
 
 fn error(id: Value, code: i64, message: &str) -> Value {
@@ -149,7 +197,7 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 mod tests {
     use super::*;
     fn handle(message: &Value) -> Option<Value> {
-        super::handle(message, &mut Session::default())
+        super::handle(message, &mut Session::default(), None)
     }
 
     #[test]
@@ -165,7 +213,7 @@ mod tests {
     #[test]
     fn tools_list_returns_the_full_set() {
         let resp = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).unwrap();
-        assert_eq!(resp["result"]["tools"].as_array().unwrap().len(), 17);
+        assert_eq!(resp["result"]["tools"].as_array().unwrap().len(), 19);
     }
 
     #[test]

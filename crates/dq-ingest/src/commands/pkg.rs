@@ -18,20 +18,10 @@ fn pkg_tmp(prefix: &str) -> PathBuf {
 pub(crate) fn run_pkg(
     package: &str,
     lang: Option<&str>,
-    name: &str,
     site: &str,
     base_url: &str,
 ) -> Result<super::ingest::Ingested, String> {
-    let lang = lang.unwrap_or_else(|| {
-        if package.contains("::") || package.starts_with("https://crates.io") {
-            "rust"
-        } else if package.starts_with('@') || package.contains('/') && !package.contains("://") {
-            "node"
-        } else {
-            "python"
-        }
-    });
-
+    let lang = dq_engine::validate::package_language(lang, package)?;
     // The package name reaches pip/npm/cargo argv and a generated Cargo.toml; reject
     // anything that isn't a legal name for the resolved ecosystem before installing.
     dq_engine::validate::pkg_name(Some(lang), package)?;
@@ -39,14 +29,11 @@ pub(crate) fn run_pkg(
     status!("Extracting docs for '{package}' (lang={lang})...");
 
     let records = match lang {
-        "python" | "py" => pkg_python(package, name, site, base_url),
-        "rust" | "rs" => pkg_rust(package, name, site, base_url),
-        "node" | "js" | "ts" => pkg_node(package, name, site, base_url),
-        other => {
-            return Err(format!(
-                "Unsupported language: {other}. Use python, rust, or node."
-            ))
-        }
+        "python" => pkg_python(package, site, base_url),
+        "rust" => pkg_rust(package, site, base_url),
+        "node" => pkg_node(package, site, base_url)?,
+        "go" => super::go::extract(package, site, base_url)?,
+        _ => unreachable!(),
     };
 
     if records.is_empty() {
@@ -102,7 +89,7 @@ pub(crate) fn cmd_pkg(args: &[String]) {
     let package = match package {
         Some(p) => p,
         None => {
-            eprintln!("Usage: dq-ingest pkg <package> [--lang python|rust|node] [--name <name>] [--site <site>]");
+            eprintln!("Usage: dq-ingest pkg <package> [--lang python|rust|node|go] [--name <name>] [--site <site>]");
             eprintln!();
             eprintln!(
                 "Installs a package in a temp environment, extracts all docstrings/API docs,"
@@ -118,16 +105,18 @@ pub(crate) fn cmd_pkg(args: &[String]) {
         }
     };
 
-    let pkg_name = name.unwrap_or(
-        package
-            .split(&['/', '@', '['][..])
-            .next()
-            .unwrap_or(package),
-    );
+    // A scope or Go import path is part of the package identity, never an output directory.
+    let default_name = package
+        .split('[')
+        .next()
+        .unwrap_or(package)
+        .trim_start_matches('@')
+        .replace('/', "-");
+    let pkg_name = name.unwrap_or(&default_name);
     let site = site.unwrap_or(pkg_name);
     let base_url = base_url.unwrap_or("");
 
-    match run_pkg(package, lang, pkg_name, site, base_url) {
+    match run_pkg(package, lang, site, base_url) {
         Ok(ing) => super::ingest::finish_ingest(ing, output, pkg_name),
         Err(e) => {
             eprintln!("ERROR: {e}");
@@ -136,7 +125,7 @@ pub(crate) fn cmd_pkg(args: &[String]) {
     }
 }
 
-fn pkg_python(package: &str, _name: &str, site: &str, base_url: &str) -> Vec<DocRecord> {
+fn pkg_python(package: &str, site: &str, base_url: &str) -> Vec<DocRecord> {
     let tmp = pkg_tmp("dq-pkg-py");
     let _ = std::fs::remove_dir_all(&tmp);
 
@@ -157,8 +146,7 @@ fn pkg_python(package: &str, _name: &str, site: &str, base_url: &str) -> Vec<Doc
     // Pass the module name as argv (sys.argv[1]) rather than format!-ing it into the
     // -c source — a name containing a quote would otherwise break out of the string
     // literal and run arbitrary Python.
-    let check_script =
-        "import sys; sys.exit(0 if sys.argv[1] in sys.stdlib_module_names else 1)";
+    let check_script = "import sys; sys.exit(0 if sys.argv[1] in sys.stdlib_module_names else 1)";
     let is_stdlib = std::process::Command::new("python3")
         .args(["-c", check_script, &mod_name])
         .output()
@@ -221,17 +209,34 @@ fn pkg_python(package: &str, _name: &str, site: &str, base_url: &str) -> Vec<Doc
     }
 }
 
-fn pkg_rust(package: &str, _name: &str, site: &str, base_url: &str) -> Vec<DocRecord> {
+fn pkg_rust(package: &str, site: &str, base_url: &str) -> Vec<DocRecord> {
     let tmp = pkg_tmp("dq-pkg-rs");
     let _ = std::fs::remove_dir_all(&tmp);
     let _ = std::fs::create_dir_all(&tmp);
 
     // Create a temporary Cargo project that depends on the crate
     // For crates that need bundled C deps, detect common cases
+    // The sync worker checks the registry before and after extraction. Pin
+    // the actual dependency too, even if the local Cargo index is behind.
+    let pin = std::env::var("DQ_CRATE_VERSION").ok();
+    let requirement = match pin.as_deref() {
+        Some(value)
+            if value.split('.').count() == 3
+                && value.split('.').all(|part| part.parse::<u64>().is_ok()) =>
+        {
+            format!("={value}")
+        }
+        Some(_) => {
+            let _ = std::fs::remove_dir_all(&tmp);
+            eprintln!("ERROR: Invalid pinned crate version");
+            return Vec::new();
+        }
+        None => "*".to_owned(),
+    };
     let dep_spec = if package == "rusqlite" {
-        format!("{package} = {{ version = \"*\", features = [\"bundled\"] }}")
+        format!("{package} = {{ version = \"{requirement}\", features = [\"bundled\"] }}")
     } else {
-        format!("{package} = \"*\"")
+        format!("{package} = \"{requirement}\"")
     };
 
     let cargo_toml = format!(
@@ -304,71 +309,112 @@ edition = "2021"
     }
 }
 
-fn pkg_node(package: &str, name: &str, site: &str, base_url: &str) -> Vec<DocRecord> {
-    let tmp = pkg_tmp("dq-pkg-node");
-    let _ = std::fs::remove_dir_all(&tmp);
-    let _ = std::fs::create_dir_all(&tmp);
-
-    // Init and install
-    status!("  Installing {package}...");
-    let _ = std::process::Command::new("npm")
-        .args(["init", "-y"])
-        .current_dir(&tmp)
-        .output();
-
-    // `--ignore-scripts` disables the installed package's pre/post-install lifecycle
-    // hooks — arbitrary code an untrusted recipe must never get to run.
-    let install = std::process::Command::new("npm")
-        .args(["install", "--save", "--ignore-scripts", package])
-        .current_dir(&tmp)
-        .output();
-
-    if install.is_err() || !install.as_ref().unwrap().status.success() {
-        let stderr = install
-            .map(|o| String::from_utf8_lossy(&o.stderr).to_string())
-            .unwrap_or_default();
-        eprintln!("ERROR: npm install failed: {stderr}");
-        let _ = std::fs::remove_dir_all(&tmp);
-        return Vec::new();
-    }
-
-    // Find all .md, .ts, .js files in the installed package for doc extraction
-    let pkg_dir = tmp.join("node_modules").join(name);
-    if !pkg_dir.exists() {
-        eprintln!("  Package dir not found at {}", pkg_dir.display());
-        let _ = std::fs::remove_dir_all(&tmp);
-        return Vec::new();
-    }
-
-    // First check for markdown docs in the package
-    let md_files =
-        crate::source::find_local_files(&pkg_dir, "**/*.md", &["node_modules".to_string()]);
-    status!("  Found {} markdown files in package", md_files.len());
-
-    let mut records =
-        super::ingest::ingest_files(&md_files, &pkg_dir, site, base_url, UrlStyle::Path).records;
-
-    // Also extract JSDoc from .d.ts files if available
-    let dts_files =
-        crate::source::find_local_files(&pkg_dir, "**/*.d.ts", &["node_modules".to_string()]);
-    if !dts_files.is_empty() {
-        status!("  Found {} .d.ts type definition files", dts_files.len());
-        for file in &dts_files {
-            if let Ok(content) = std::fs::read_to_string(file) {
-                let rel = file.strip_prefix(&pkg_dir).unwrap_or(file);
-                let page_name = rel
-                    .to_string_lossy()
-                    .replace(".d.ts", "")
-                    .replace('\\', "/");
-                let jsdoc_records = extract_jsdoc(&content, &page_name, site, base_url);
-                records.extend(jsdoc_records);
+fn pkg_node(package: &str, site: &str, base_url: &str) -> Result<Vec<DocRecord>, String> {
+    let default_base = format!("https://www.npmjs.com/package/{package}");
+    let base_url = if base_url.is_empty() {
+        &default_base
+    } else {
+        base_url
+    };
+    let pin = std::env::var("DQ_NODE_VERSION").ok();
+    let version = pin.as_deref();
+    let spec = match version {
+        Some(v) => {
+            if !regex::Regex::new(
+                r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$",
+            )
+            .unwrap()
+            .is_match(v)
+            {
+                return Err("Invalid npm release".into());
             }
+            format!("{package}@{v}")
+        }
+        None => package.to_string(),
+    };
+    let tmp = pkg_tmp("dq-pkg-node");
+    std::fs::create_dir(&tmp).map_err(|e| e.to_string())?;
+    let result = (|| {
+        std::fs::write(tmp.join("package.json"), r#"{"private":true}"#)
+            .map_err(|e| e.to_string())?;
+        let status = std::process::Command::new("npm")
+            .args([
+                "install",
+                "--ignore-scripts",
+                "--no-bin-links",
+                "--no-audit",
+                "--no-fund",
+                "--no-save",
+                "--package-lock=false",
+                "--registry=https://registry.npmjs.org",
+                "--",
+                &spec,
+            ])
+            .current_dir(&tmp)
+            .output()
+            .map_err(|e| format!("Cannot run npm: {e}"))?;
+        if !status.status.success() {
+            return Err(format!("npm install failed for {spec} ({})", status.status));
+        }
+        node_records(
+            &tmp.join("node_modules").join(package),
+            package,
+            version,
+            site,
+            base_url,
+        )
+    })();
+    let _ = std::fs::remove_dir_all(tmp);
+    result
+}
+
+fn node_records(
+    dir: &std::path::Path,
+    package: &str,
+    version: Option<&str>,
+    site: &str,
+    base_url: &str,
+) -> Result<Vec<DocRecord>, String> {
+    let raw = std::fs::read(dir.join("package.json")).map_err(|e| e.to_string())?;
+    let manifest: serde_json::Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+    if manifest["name"] != package || version.is_some_and(|v| manifest["version"] != v) {
+        return Err("Installed npm package differs from the requested release".into());
+    }
+    let mut records = Vec::new();
+    // Published packages commonly put their only declarations in dist/ or build/.
+    for root in [dir.to_path_buf(), dir.join("dist"), dir.join("build")] {
+        if root.is_symlink() || !root.is_dir() {
+            continue;
+        }
+        let files = crate::source::find_local_files(&root, "**/*.{md,ts,mts,cts}", &[]);
+        let (markdown, types): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .partition(|file| file.extension().is_some_and(|ext| ext == "md"));
+        let docs = super::ingest::ingest_files(&markdown, dir, site, base_url, UrlStyle::Path);
+        if docs.pages.len() != markdown.len() {
+            return Err("Incomplete npm Markdown extraction".into());
+        }
+        records.extend(docs.records);
+        for file in types {
+            let rel = file
+                .strip_prefix(dir)
+                .map_err(|e| e.to_string())?
+                .to_string_lossy()
+                .replace('\\', "/");
+            let Some(page) = [".d.ts", ".d.mts", ".d.cts"]
+                .iter()
+                .find_map(|suffix| rel.strip_suffix(suffix))
+            else {
+                continue;
+            };
+            if std::fs::metadata(&file).map_err(|e| e.to_string())?.len() > 16 * 1024 * 1024 {
+                return Err("Declaration file too large".into());
+            }
+            let content = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
+            records.extend(extract_jsdoc(&content, page, site, base_url));
         }
     }
-
-    status!("  Extracted {} total records", records.len());
-    let _ = std::fs::remove_dir_all(&tmp);
-    records
+    Ok(records)
 }
 
 fn extract_jsdoc(content: &str, page_name: &str, site: &str, base_url: &str) -> Vec<DocRecord> {
@@ -416,4 +462,38 @@ fn extract_jsdoc(content: &str, page_name: &str, site: &str, base_url: &str) -> 
     }
 
     records
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scoped_node_package_checks_version_and_reads_published_declarations() {
+        let root = pkg_tmp("dq-test-node");
+        let dir = root.join("node_modules/@scope/lib");
+        std::fs::create_dir_all(dir.join("dist")).unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            r#"{"name":"@scope/lib","version":"2.1.0"}"#,
+        )
+        .unwrap();
+        let declaration="/** Converts a typed input into the documented output. */\nexport declare function convert(): void;";
+        std::fs::write(dir.join("dist/index.d.ts"), declaration).unwrap();
+        std::fs::write(dir.join("source.ts"), declaration).unwrap();
+        let run = |version| {
+            node_records(
+                &dir,
+                "@scope/lib",
+                Some(version),
+                "my-set",
+                "https://example.org/lib",
+            )
+        };
+        assert!(run("2.0.0").is_err());
+        let rows = run("2.1.0").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].source_site, "my-set");
+        assert_eq!(rows[0].url, "https://example.org/lib/dist/index#convert");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

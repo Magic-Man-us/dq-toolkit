@@ -4,9 +4,8 @@ MCP tool details for documentation search (see [SKILL.md](../SKILL.md)).
 
 ## MCP Tools (agent surface)
 
-The agent queries the dq doc index through these MCP tools (the `dq-sql` backend is what
-the MCP shells to, not a surface the agent calls directly): `search_index(query, site?, kind="doc",
-category?, limit?, offset?, full?, max_chars?)`, `get_record(url)` for a record's complete body,
+Use `search_index(query, site?, kind="doc",
+category?, limit?, offset?, full?, max_chars?)` for matches, `get_record(url)` for a record's complete body,
 `list_sources(kind="doc")` to list installed doc sets, and `list_repos()`. Runnable call patterns
 are in [examples/commands.md#doc-search](../examples/commands.md#doc-search).
 

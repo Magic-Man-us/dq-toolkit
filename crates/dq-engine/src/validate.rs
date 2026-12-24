@@ -5,7 +5,7 @@
 /// A leading `-` lets git/pip/npm/cargo read the value as an option (e.g.
 /// `--upload-pack=…` → arbitrary command); refuse it wherever a recipe value
 /// becomes a subprocess positional argument.
-pub fn reject_option_like(field: &str, value: &str) -> Result<(), String> {
+pub(crate) fn reject_option_like(field: &str, value: &str) -> Result<(), String> {
     if value.is_empty() {
         Err(format!("{field} must not be empty"))
     } else if value.starts_with('-') {
@@ -29,7 +29,9 @@ pub fn git_location(loc: &str) -> Result<(), String> {
             Err(format!("location uses a disallowed URL scheme: {loc:?}"))
         }
     } else if has_remote_helper_prefix(loc) {
-        Err(format!("location uses a git remote-helper transport: {loc:?}"))
+        Err(format!(
+            "location uses a git remote-helper transport: {loc:?}"
+        ))
     } else {
         Ok(()) // scp-like `git@host:path` or a bare local path
     }
@@ -68,7 +70,7 @@ pub fn docs_path(path: &str) -> Result<(), String> {
 /// A recipe's `output` JSONL name: a bare filename written under `data_dir`. Reject
 /// any path separator, `.`/`..`, or option prefix so `data_dir.join(output)` (and its
 /// `.{output}.tmp` sibling) can never escape the data dir or overwrite an arbitrary file.
-pub fn output_name(name: &str) -> Result<(), String> {
+pub(crate) fn output_name(name: &str) -> Result<(), String> {
     reject_option_like("output", name)?;
     if name.contains('/') || name.contains('\\') || name == "." || name == ".." {
         return Err(format!("output must be a bare filename: {name:?}"));
@@ -76,19 +78,66 @@ pub fn output_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// A package name for `pip`/`npm`/`cargo` install: rejects option-like names and
+/// The installer and registry lookup must resolve the same ecosystem.
+pub fn package_language(lang: Option<&str>, name: &str) -> Result<&'static str, String> {
+    match lang {
+        Some("python" | "py") => Ok("python"),
+        Some("rust" | "rs") => Ok("rust"),
+        Some("node" | "js" | "ts" | "typescript" | "javascript") => Ok("node"),
+        Some("go") => Ok("go"),
+        Some(other) => Err(format!("Unsupported package language: {other}")),
+        None if name.starts_with('@') => Ok("node"),
+        None if name.contains('/') => Ok("go"),
+        None => Ok("python"),
+    }
+}
+
+/// A package name for pip, npm, Cargo or Go: rejects option-like names and
 /// any character outside the ecosystem's legal set, so a name can neither become a
-/// flag nor break out of the generated `Cargo.toml`/argv. Unknown `lang` uses the
-/// safe union (the ecosystem is decided downstream from the same name).
+/// flag nor break out of the generated `Cargo.toml`/argv.
 pub fn pkg_name(lang: Option<&str>, name: &str) -> Result<(), String> {
     reject_option_like("package", name)?;
-    let extra: &str = match lang {
-        Some("python") | Some("py") => "._-[],",
-        Some("node") | Some("js") | Some("ts") => "._-@/",
-        Some("rust") | Some("rs") => "_-",
-        _ => "._-@/[],",
+    let extra = match package_language(lang, name)? {
+        "python" => "._-[],",
+        "rust" => "_-",
+        "node" => {
+            let valid = |part: &str| {
+                !part.is_empty()
+                    && !part.starts_with(['.', '-', '_'])
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            };
+            let ok = match name.strip_prefix('@') {
+                Some(scoped) => scoped
+                    .split_once('/')
+                    .is_some_and(|(scope, pkg)| valid(scope) && valid(pkg)),
+                None => valid(name),
+            };
+            return ok
+                .then_some(())
+                .ok_or_else(|| "Expected a package or @scope/package".to_string());
+        }
+        "go" => {
+            let host = name.split('/').next().unwrap_or_default();
+            if !host.contains('.')
+                || !host
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-".contains(&b))
+                || name
+                    .split('/')
+                    .any(|p| p.is_empty() || p.starts_with('.') || p.ends_with('.'))
+            {
+                return Err("Expected a Go module path".to_string());
+            }
+            "._-/~"
+        }
+        _ => unreachable!(),
     };
-    if name.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(c)) {
+    if name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || extra.contains(c))
+    {
         Ok(())
     } else {
         Err(format!(
@@ -157,5 +206,9 @@ mod tests {
         assert!(pkg_name(Some("python"), "uvicorn[standard]").is_ok());
         assert!(pkg_name(Some("rust"), "rusqlite").is_ok());
         assert!(pkg_name(Some("node"), "@scope/pkg").is_ok());
+        assert_eq!(package_language(None, "example.org/tea").unwrap(), "go");
+        assert_eq!(package_language(None, "@scope/gui").unwrap(), "node");
+        assert!(pkg_name(Some("go"), "example.org/tea/v2").is_ok());
+        assert!(pkg_name(Some("go"), "example.org/../tea").is_err());
     }
 }

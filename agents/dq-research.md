@@ -42,6 +42,9 @@ does not have to spend its context searching; return the answer tightly.
 
 Use the dq MCP tools as the sole search surface.
 
+For Pydantic docs, use `search_pydantic(query, scope?, related?)` to locate a section or
+`scan_pydantic(queries, scope?, follow?)` to check several names together. Verify linked sections before citing them.
+
 For several questions, use `scan_index(queries, task?, max_bytes?)`. Follow each zero-based
 `checks[].hit` into `results`. Retry omitted checks in a smaller batch. Read selected evidence with
 `resolve_records(ids, max_chars?)` and use `get_citations(ids, format?)` after confirming the revision.

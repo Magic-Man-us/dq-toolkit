@@ -1,18 +1,11 @@
+use dq_engine::paths::db_path;
 use dq_sql::{
-    db_path,
     records::{self, Result},
     vectors,
 };
 use rusqlite::{Connection, OpenFlags};
 
 use std::io::Read;
-
-pub fn checked<T>(r: Result<T>) -> T {
-    r.unwrap_or_else(|e| {
-        eprintln!("dq-sql: {e}");
-        std::process::exit(1)
-    })
-}
 
 /// A locator write failure must leave the retrieved document usable.
 pub fn remember<'a>(rows: impl Iterator<Item = (&'a records::Handle, &'a str, &'a str)>) {

@@ -1,17 +1,6 @@
 //! Output schema for the codebase structural index.
 
 use serde::Serialize;
-use std::collections::BTreeMap;
-
-#[derive(Serialize, Debug)]
-pub struct CodebaseIndex {
-    #[serde(rename = "_comment")]
-    pub comment: String,
-    pub scanned_at: String,
-    pub total_files: usize,
-    pub modules: BTreeMap<String, ModuleEntry>,
-}
-
 #[derive(Serialize, Debug, Default)]
 pub struct ModuleEntry {
     #[serde(skip_serializing_if = "Vec::is_empty")]

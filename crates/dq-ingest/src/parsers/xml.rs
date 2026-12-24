@@ -20,7 +20,7 @@ impl Parser for XmlParser {
             .collect::<Vec<_>>()
             .join("\n");
 
-        let converted = crate::html::html_to_text(&cleaned);
+        let converted = dq_engine::html::html_to_text(&cleaned);
         crate::splitter::split_markdown(&converted, page_name, site, base_url)
     }
 }

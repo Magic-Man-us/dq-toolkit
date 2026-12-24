@@ -1,11 +1,23 @@
 #[path = "dq-sql/feedback.rs"]
 mod feedback;
+use dq_engine::paths::{db_path, repo_cache_dir};
 use dq_sql::session;
-use dq_sql::{cache_root, db, db_path, index, query, vectors};
-use feedback::checked;
+use dq_sql::{db, index, query, vectors};
+
 use std::path::PathBuf;
 
+fn checked<T>(r: Result<T, impl std::fmt::Display>) -> T {
+    r.unwrap_or_else(|e| {
+        eprintln!("dq-sql: {e}");
+        std::process::exit(1)
+    })
+}
+
 fn main() {
+    if std::env::args_os().skip(1).eq(["--version"]) {
+        println!("{} {}", env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
         usage();
@@ -19,11 +31,28 @@ fn main() {
     match args[0].as_str() {
         "index" => cmd_index(&args[1..]),
         "rebuild" => cmd_rebuild(&args[1..]),
-        "embed" => cmd_embed(),
+        "embed" if args[1..] == ["--projection"] => {
+            checked(dq_store::projection::consume(
+                &mut open_db(),
+                std::io::stdin().lock(),
+            ));
+        }
+        "embed" if args.len() == 1 => cmd_embed(),
+        "embed" => {
+            eprintln!("Usage: dq-sql embed [--projection]");
+            std::process::exit(2);
+        }
         "def" => cmd_def(&args[1..], json),
         "refs" => cmd_refs(&args[1..], json),
         op @ ("get-citations" | "resolve-records" | "annotate-records" | "recall-records"
         | "scan-index") => checked(feedback::run(op, &args[1..])),
+        op @ ("pydantic" | "scan-pydantic") => {
+            let mut session = session::Session::default();
+            println!(
+                "{}",
+                checked(session.pydantic(&args[1..], op == "scan-pydantic"))
+            );
+        }
         "search" => cmd_search(&args[1..], json),
         "get" => cmd_get(&args[1..], json),
         "fetch" => cmd_fetch(&args[1..], json),
@@ -70,6 +99,76 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 fn cmd_index(args: &[String]) {
+    if let [flag] = args {
+        if flag == "--init-snapshot-stage" {
+            let path = db_path();
+            if let Err(e) = std::fs::create_dir_all(dq_engine::paths::data_dir())
+                .and_then(|_| std::fs::File::create_new(&path))
+            {
+                eprintln!("Cannot create fresh snapshot stage: {e}");
+                std::process::exit(1);
+            }
+            let conn = query_or_exit(rusqlite::Connection::open(path), "open stage");
+            query_or_exit(db::migrate(&conn), "initialize snapshot stage");
+            return;
+        }
+    }
+    if args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--snapshot"
+                | "--revision"
+                | "--retire-snapshot"
+                | "--cached-repo"
+                | "--publish-snapshots"
+                | "--init-snapshot-stage"
+        )
+    }) {
+        let trees = || {
+            std::env::var_os("DQ_SNAPSHOT_ROOT")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    eprintln!("dq-sql index: set DQ_SNAPSHOT_ROOT to the absolute trees directory");
+                    std::process::exit(1);
+                })
+        };
+        match args {
+            [flag, path] if flag == "--publish-snapshots" => {
+                let mut conn =
+                    query_or_exit(db::open_current(&db_path()), "open snapshot destination");
+                query_or_exit(
+                    index::publish_snapshots(&mut conn, &trees(), path.as_ref()),
+                    "index --publish-snapshots",
+                );
+            }
+            [flag, dir] if flag == "--cached-repo" => {
+                let n = query_or_exit(
+                    index::index_cached_repo(&mut open_db(), dir.as_ref()),
+                    "index --cached-repo",
+                );
+                eprintln!("dq-sql index: {dir} — {n} symbols");
+            }
+            [flag, dir, rev, sha] if flag == "--snapshot" && rev == "--revision" => {
+                let n = query_or_exit(
+                    index::index_snapshot(&mut open_db(), &trees(), dir.as_ref(), sha),
+                    "index --snapshot",
+                );
+                eprintln!("dq-sql index: {dir} at {sha} — {n} symbols");
+            }
+            [flag, dir] if flag == "--retire-snapshot" => {
+                query_or_exit(
+                    index::retire_snapshot(&mut open_db(), &trees(), dir.as_ref()),
+                    "index --retire-snapshot",
+                );
+                eprintln!("dq-sql index: retired {dir}");
+            }
+            _ => {
+                eprintln!("Usage: dq-sql index --cached-repo <dir> | --snapshot <dir> --revision <sha> | --retire-snapshot <dir>");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let mut conn = open_db();
     if let Some(dir) = flag(args, "--repo") {
         match index::index_one(&mut conn, &PathBuf::from(dir)) {
@@ -83,7 +182,7 @@ fn cmd_index(args: &[String]) {
     }
     let root = flag(args, "--root")
         .map(PathBuf::from)
-        .unwrap_or_else(cache_root);
+        .unwrap_or_else(repo_cache_dir);
     match index::index_all(&mut conn, &root) {
         Ok(s) => eprintln!(
             "dq-sql index: {} indexed, {} unchanged, {} removed",
@@ -97,11 +196,45 @@ fn cmd_index(args: &[String]) {
 }
 
 fn cmd_rebuild(args: &[String]) {
+    if let Some(mut worker) = checked(dq_engine::worker::command("dq_sync")) {
+        worker.arg("rebuild");
+        let docs_only = args.iter().any(|a| a == "--docs-only");
+        let options: Vec<_> = args
+            .iter()
+            .filter(|a| *a != "--docs-only")
+            .map(String::as_str)
+            .collect();
+        match options.as_slice() {
+            [] => {
+                if let Some(root) = std::env::var_os("DQ_DOCS_ROOT").filter(|p| !p.is_empty()) {
+                    worker.arg("--docs-root").arg(root);
+                }
+            }
+            ["--docs-root", root] if !root.is_empty() && !root.starts_with('-') => {
+                worker.args(&options);
+            }
+            _ => {
+                eprintln!("Usage: dq-sql rebuild [--docs-only] [--docs-root <dir>]");
+                std::process::exit(2);
+            }
+        }
+        let status = checked(worker.status().map_err(|e| format!("rebuild: {e}")));
+        if !status.success() {
+            std::process::exit(status.code().unwrap_or(1));
+        }
+        if !docs_only {
+            cmd_index(&[]);
+        }
+        return;
+    }
     let mut conn = open_db();
     let stats = if args.iter().any(|a| a == "--docs-only") {
         index::IndexStats::default()
     } else {
-        query_or_exit(index::index_all(&mut conn, &cache_root()), "rebuild(code)")
+        query_or_exit(
+            index::index_all(&mut conn, &repo_cache_dir()),
+            "rebuild(code)",
+        )
     };
     let root = dq_sql::docs::docs_root(flag(args, "--docs-root"));
     match dq_sql::docs::load_docsets(&mut conn, &root) {
@@ -257,14 +390,25 @@ fn cmd_refs(args: &[String], json: bool) {
     let name = match name {
         Some(n) => n,
         None => {
-            eprintln!("usage: dq-sql refs <name> [--site r]");
+            eprintln!("usage: dq-sql refs <name> [--site r] [--limit n]");
             std::process::exit(1);
         }
     };
-    let context = args.iter().any(|a| a == "--context");
+    let mut options = args.iter().take_while(|a| *a != "--");
+    let context = options.clone().any(|a| a == "--context");
+    let limit = if options.any(|a| a == "--limit") {
+        Some(checked(
+            options
+                .next()
+                .and_then(|s| s.parse().ok())
+                .ok_or("--limit must be a positive 32-bit integer"),
+        ))
+    } else {
+        None
+    };
     let conn = open_db();
-    let rows = query_or_exit(
-        query::refs(&conn, &name, flag(args, "--site"), context),
+    let (rows, truncated) = query_or_exit(
+        query::refs_page(&conn, &name, flag(args, "--site"), context, limit),
         "refs",
     );
     let json_rows: Vec<serde_json::Value> = rows
@@ -291,12 +435,22 @@ fn cmd_refs(args: &[String], json: bool) {
             ]
         })
         .collect();
-    output(
-        json,
-        &["repo", "path", "line", "col", "text"],
-        &json_rows,
-        &table_rows,
-    );
+    if json && limit.is_some() {
+        println!(
+            "{}",
+            serde_json::json!({"results":json_rows, "truncated":truncated})
+        );
+    } else {
+        output(
+            json,
+            &["repo", "path", "line", "col", "text"],
+            &json_rows,
+            &table_rows,
+        );
+        if truncated {
+            eprintln!("More references available. Increase or omit --limit to see them.");
+        }
+    }
     let repos: Vec<String> = rows.iter().map(|r| r.repo.clone()).collect();
     if let Some(note) = query::freshness_note(&conn, &repos) {
         eprintln!("{note}");
@@ -715,7 +869,14 @@ fn cmd_schema(json: bool) {
 fn usage() {
     eprintln!("dq-sql — SQLite-backed code + docs index (reads ~/.local/share/dq/code.db)");
     eprintln!();
+    eprintln!("  dq-sql pydantic <query> [--scope name] [--mode auto|exact|hybrid|lexical|vector] [--related 0..12]  JSON lookup");
+    eprintln!("  dq-sql scan-pydantic [--scope name] [--max-bytes n] [--follow n] -- <query> ...  Bounded JSON checks");
     eprintln!("  dq-sql index [--root <dir>] [--repo <dir>]  Index the clone cache (default), or one working-tree repo (--repo, always rescans)");
+    eprintln!("  dq-sql embed --projection  Apply a JSON array of page updates and checkpoints from stdin");
+    eprintln!("  dq-sql index --cached-repo <dir>  Rescan a single cached checkout at HEAD");
+    eprintln!("  dq-sql index --init-snapshot-stage | --publish-snapshots <stage.db>  Create a stage or publish a prepared catalog delta");
+    eprintln!("  dq-sql index --snapshot <dir> --revision <sha>  Index an immutable tree under DQ_SNAPSHOT_ROOT");
+    eprintln!("  dq-sql index --retire-snapshot <dir>  Retire only the exact published tree");
     eprintln!(
         "  dq-sql rebuild [--docs-root <dir>] [--docs-only]  Reload docs and optionally scan clones"
     );
@@ -730,7 +891,7 @@ fn usage() {
     eprintln!("  dq-sql get <url> [--json]      Fetch a record's full body by url");
     eprintln!("  dq-sql fetch <url> [--json]    Live-fetch a doc page (only a url already indexed as a doc record)");
     eprintln!("  dq-sql def <name> [--json]");
-    eprintln!("  dq-sql refs <name> [--site r] [--context] [--json]");
+    eprintln!("  dq-sql refs <name> [--site r] [--limit n] [--context] [--json]");
     eprintln!("  dq-sql grep <regex> [--lang L] [--site r] [-k n] [--json]");
     eprintln!("  dq-sql ast <ts-query> --lang L [--site r] [-k n] [--json]");
     eprintln!("  dq-sql manifest [--json]");

@@ -3,18 +3,6 @@ name: code-search
 argument-hint: '[symbol or query]'
 description: Find, trace, or investigate code across local or GitHub repos through the dq index - where a symbol is defined, who references it, an existing pattern to reuse, what changed in recent commits, whether a change is risky, or how data flows upstream/downstream. Returns cited findings (file#Lstart-Lend, commit SHA). For third-party library docs use doc-search; to refresh the index run `dq-scan refresh && dq-sql index`.
 when_to_use: 'Triggers on "where is X defined", "who calls Y", "find an example of Z", "what changed in <file> or <commit>", "is this change safe", "where does this data flow from or to".'
-metadata:
-  - name: dq index
-    description: The dq MCP index is the primary surface - it spans every indexed repo and returns whole symbol bodies with exact file#Lstart-Lend locations. Use it before grepping or reading whole files.
-  - name: dq tools
-    description: The dq tools are the MCP shell commands for symbol search, definition, references, and full-text search. They return cited findings and notes on stale sources.
-  - author: magic-man
-  - tags:
-    - code
-    - search
-    - trace
-    - investigate
-
 ---
 
 # Code Search
@@ -36,7 +24,7 @@ For a single "where is X / who calls X", the key calls:
 
 - Trace a symbol in one call (definition(s) + body + references): `mcp__plugin_dq-toolkit_dq__explore_symbol(name, site?, max_refs?, context?)` - prefer this over chaining `goto_definition` -> `get_record` -> `find_references`; references are capped at `max_refs` (default 50), full count in `total_references`
 - Go to definition: `mcp__plugin_dq-toolkit_dq__goto_definition(name)`
-- Find references / callers: `mcp__plugin_dq-toolkit_dq__find_references(name, site?, context?)` - `context=True` carries each call site's source line in `text`
+- Find references / callers: `mcp__plugin_dq-toolkit_dq__find_references(name, site?, context?, limit?)` - `context=True` carries each call site's source line in `text`
 - Full-text over symbols/docs: `mcp__plugin_dq-toolkit_dq__search_index(query, kind="code", site?, limit?, full?, offset?)` - `full=True` inlines each truncated hit's `body`; `offset` pages deeper and `total` counts lexical matches or distinct vector results and estimates hybrid results
 - Regex, structural, and discovery tools: the full tool table is in [references/code-search.md#mcp-tools-agent-surface](references/code-search.md#mcp-tools-agent-surface)
 
@@ -59,7 +47,7 @@ Call `mcp__plugin_dq-toolkit_dq__list_repos()` for the indexed repos and their s
 
 - Don't grep or read whole files first: `goto_definition`/`find_references`/`search_index` are faster and complete. Reach for `grep_source`/`ast_query` only when symbol search isn't enough.
 - The index auto-refreshes for the current repo at SessionStart; run `dq-scan refresh && dq-sql index` to rebuild. Stale or missing results usually mean a refresh is due.
-- `dq-sql` is the backend engine the MCP shells to, not a surface the agent calls directly.
+- Use the MCP tools for lookups. Reserve `dq-sql` for index maintenance.
 
 ## References
 

@@ -47,6 +47,71 @@ fn truncate(body: &str, max: usize) -> String {
     format!("{head}\n…[truncated to {max} chars]")
 }
 
+fn scan_args(args: &Value) -> Result<Vec<String>, EngineError> {
+    let queries = args
+        .get("queries")
+        .and_then(Value::as_array)
+        .filter(|qs| (1..=16).contains(&qs.len()))
+        .ok_or_else(|| EngineError("queries requires 1 to 16 strings".into()))?;
+    let mut values = Vec::new();
+    for query in queries {
+        let q = query
+            .as_str()
+            .filter(|s| !s.trim().is_empty() && s.chars().count() <= 512 && !s.contains('\0'))
+            .ok_or_else(|| EngineError("invalid scan query".into()))?;
+        values.push(q.to_owned());
+    }
+    let flags = pydantic_flags(
+        args,
+        [
+            ("max_bytes", "--max-bytes", 1024..=16384),
+            ("follow", "--follow", 0..=4),
+        ],
+    )?;
+    Ok(argv(flags, values))
+}
+
+fn pydantic_flags<'a>(
+    args: &Value,
+    numeric: impl IntoIterator<Item = (&'a str, &'a str, std::ops::RangeInclusive<i64>)>,
+) -> Result<Vec<String>, EngineError> {
+    let mut flags = Vec::new();
+    for (key, flag) in [("scope", "--scope"), ("mode", "--mode")] {
+        if args.get(key).is_some() {
+            let value = require_str(args, key)?;
+            if !value
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            {
+                return Err(EngineError(format!("invalid {key}")));
+            }
+            flags.extend([flag.to_owned(), value]);
+        }
+    }
+    for (key, flag, range) in numeric {
+        if args.get(key).is_some() {
+            let n = int_arg(args, key)
+                .filter(|n| range.contains(n))
+                .ok_or_else(|| EngineError(format!("invalid {key}")))?;
+            flags.extend([flag.to_owned(), n.to_string()]);
+        }
+    }
+    Ok(flags)
+}
+
+fn lookup_args(args: &Value) -> Result<Vec<String>, EngineError> {
+    let query = require_str(args, "query")?;
+    let flags = pydantic_flags(
+        args,
+        [
+            ("limit", "-k", 1..=20),
+            ("offset", "--offset", 0..=4000),
+            ("related", "--related", 0..=12),
+        ],
+    )?;
+    Ok(argv(flags, vec![query]))
+}
+
 fn tool_search(args: &Value) -> Result<Value, EngineError> {
     let query = require_str(args, "query")?;
     let mut flags: Vec<String> = Vec::new();
@@ -107,6 +172,11 @@ fn tool_search(args: &Value) -> Result<Value, EngineError> {
 fn tool_refs(args: &Value) -> Result<Value, EngineError> {
     let name = require_str(args, "name")?;
     let mut flags: Vec<String> = Vec::new();
+    if let Some(value) = args.get("limit") {
+        let limit = serde_json::from_value::<std::num::NonZeroU32>(value.clone())
+            .map_err(|_| EngineError("limit must be a positive 32-bit integer".into()))?;
+        flags.extend(["--limit".into(), limit.to_string()]);
+    }
     if let Some(site) = str_arg(args, "site") {
         flags.extend(["--site".into(), site]);
     }
@@ -267,8 +337,21 @@ pub fn dispatch(
     name: &str,
     args: &Value,
 ) -> Result<Value, EngineError> {
-    if !matches!(name, "search_index" | "scan_index")
-        || std::env::var_os("DQ_DQ_SQL_BIN").is_some_and(|p| !p.is_empty())
+    let reader = reader_mode();
+    if reader {
+        if !reader_tool(name) {
+            return Err(EngineError(format!("unknown reader tool: {name}")));
+        }
+    } else if !matches!(
+        name,
+        "search_index"
+            | "scan_index"
+            | "scan_pydantic"
+            | "search_pydantic"
+            | "get_records"
+            | "get_record"
+            | "find_references"
+    ) || std::env::var_os("DQ_DQ_SQL_BIN").is_some_and(|p| !p.is_empty())
     {
         return call(name, args);
     }
@@ -279,28 +362,45 @@ pub fn dispatch(
     if input.len() > 128 * 1024 {
         return Err(EngineError("request exceeds 128 KiB".into()));
     }
-    let value = if name == "search_index" {
-        session.search(&serde_json::from_slice(&input).map_err(|e| EngineError(e.to_string()))?)
-    } else {
+    let value = if name == "scan_pydantic" {
+        session.pydantic(&scan_args(args)?, true)
+    } else if name == "search_pydantic" {
+        session.pydantic(&lookup_args(args)?, false)
+    } else if name == "search_index" {
+        let request = serde_json::from_slice(&input).map_err(|e| EngineError(e.to_string()))?;
+        if reader {
+            session.search_read_only(&request)
+        } else {
+            session.search(&request)
+        }
+    } else if name == "scan_index" {
         session.scan(serde_json::from_slice(&input).map_err(|e| EngineError(e.to_string()))?)
+    } else if !reader && matches!(name, "get_record" | "get_records") {
+        session.read_records(name, args, dq::MAX_OUTPUT_BYTES)
+    } else {
+        session.read(name, args, dq::MAX_OUTPUT_BYTES)
     }
     .map_err(|e| EngineError(e.to_string()))?;
-    if serde_json::to_vec(&value)
-        .map_err(|e| EngineError(e.to_string()))?
-        .len()
-        > dq::MAX_OUTPUT_BYTES
-    {
+    Ok(value)
+}
+
+/// Bound the same serialized payload that goes to the client.
+pub fn encode(value: &Value) -> Result<String, EngineError> {
+    let text = serde_json::to_string(value).map_err(|e| EngineError(e.to_string()))?;
+    if text.len() > dq::MAX_OUTPUT_BYTES {
         return Err(EngineError(
             "result too large, reduce limit or max_chars".into(),
         ));
     }
-    Ok(value)
+    Ok(text)
 }
 
 pub fn call(name: &str, args: &Value) -> Result<Value, EngineError> {
     match name {
         "scan_index" | "resolve_records" | "get_citations" | "annotate_records"
         | "recall_records" => dq::run_json(&name.replace('_', "-"), args),
+        "scan_pydantic" => dq::run("scan-pydantic", &scan_args(args)?).map(|(value, _)| value),
+        "search_pydantic" => dq::run("pydantic", &lookup_args(args)?).map(|(value, _)| value),
         "search_index" => tool_search(args),
         "get_record" => dq::run_with_note("get", &argv(vec![], vec![require_str(args, "url")?])),
         "fetch_doc_page" => {
@@ -323,13 +423,87 @@ pub fn call(name: &str, args: &Value) -> Result<Value, EngineError> {
 
 /// The `tools/list` payload: every tool's name, description, and input schema.
 pub fn definitions() -> Value {
+    let mut tools = all_definitions();
+    if reader_mode() {
+        let items = tools.as_array_mut().unwrap();
+        items.retain(|t| t["name"].as_str().is_some_and(reader_tool));
+        for tool in items {
+            if tool["name"] == "search_index" {
+                let props = tool["inputSchema"]["properties"].as_object_mut().unwrap();
+                for key in ["task", "hierarchical", "rerank"] {
+                    props.remove(key);
+                }
+            }
+        }
+    }
+    tools
+}
+
+/// Deployments may explicitly select the catalog reader without feedback tools.
+pub fn reader_mode() -> bool {
+    std::env::var_os("DQ_MCP_PROFILE").is_some_and(|v| v == "reader")
+}
+
+fn reader_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "search_index"
+            | "search_pydantic"
+            | "scan_pydantic"
+            | "list_repos"
+            | "list_sources"
+            | "get_record"
+            | "get_records"
+            | "fetch_doc_page"
+            | "goto_definition"
+            | "find_references"
+            | "explore_symbol"
+            | "grep_source"
+            | "ast_query"
+            | "inspect_schema"
+    )
+}
+
+fn all_definitions() -> Value {
     let hierarchical = || json!({"type":"boolean","default":false,"description":"Experimental documentation-only page and section retrieval for prose questions. Returns a bounded candidate set."});
     let rerank = || json!({"type":"boolean","default":false,"description":"Experimental local ranking of the first 20 documentation candidates by heading, page and links."});
     let optional_site = || json!({ "type": "string", "description": "Limit to one repo/doc set" });
     let slug = || json!({ "type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,63}$" });
     let record_id = || json!({ "type":"string","pattern":"^dq_[0-9a-f]{32}$" });
     let ids = || json!({ "type":"array","items":record_id(),"minItems":1,"maxItems":16 });
+    let pydantic_scope = || json!({"type":"string","enum":["all","ai","blog","graph","harness","validation","settings","logfire","jiter","monty","httpx2","dev","archive"],"default":"all","description":"Current docs by default. AI includes Graph, Harness and blog articles. Use blog for all Pydantic articles. Graph covers its guides and API. Harness covers its guides. Dev and archive are opt-in."});
     json!([
+        {
+            "name": "scan_pydantic",
+            "description":"Check several Pydantic names, topics or section URLs in one local snapshot. checks follows input order. hit is a zero-based index into deduplicated results. fast misses mean no direct match. auto also tries hybrid search, which can suggest unrelated results. omitted means budget exhausted. follow expands one fresh graph target per result breadth-first. Batch selected URLs with get_records for full evidence.",
+            "inputSchema":{
+                "type":"object","additionalProperties":false,"required":["queries"],
+                "properties":{
+                    "queries":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string","minLength":1,"maxLength":512}},
+                    "scope":pydantic_scope(),
+                    "mode":{"type":"string","enum":["fast","auto"],"default":"fast"},
+                    "follow":{"type":"integer","minimum":0,"maximum":4,"default":0,"description":"Maximum graph expansions for the whole batch. from indexes the parent result."},
+                    "max_bytes":{"type":"integer","minimum":1024,"maximum":16384,"default":4096,"description":"Maximum UTF-8 bytes in the returned JSON text."}
+                }
+            }
+        },
+        {
+            "name": "search_pydantic",
+            "description": "Look up Pydantic AI, Graph, Harness and related docs offline. Pass a symbol or question, docs/ to browse the tree, a returned branch path ending in / to descend, or a section URL to open it. Auto tries topic paths, exact headings, qualified API paths, then hybrid search. Results give real section-relative lines and next_url. Set related=5 to predict useful next sections from the first hit. Follow graph.suggestions URLs to traverse relationships. Batch missing sections with get_records. Branch counts include descendants. total counts matching sections at this level for browsing.",
+            "inputSchema": {
+                "type":"object",
+                "additionalProperties":false,
+                "properties":{
+                    "query":{"type":"string","minLength":1,"maxLength":2048},
+                    "scope":pydantic_scope(),
+                    "mode":{"type":"string","enum":["auto","exact","hybrid","lexical","vector"],"default":"auto","description":"Use auto for paths and URLs. Exact returns no semantic guesses."},
+                    "limit":{"type":"integer","minimum":1,"maximum":20,"default":5},
+                    "related":{"type":"integer","minimum":0,"maximum":12,"default":0,"description":"Rank connections for the first result in this scope. related_to and suggested_by are inferred. via lists supporting neighbor URLs."},
+                    "offset":{"type":"integer","minimum":0,"maximum":4000,"default":0}
+                },
+                "required":["query"]
+            }
+        },
         {
             "name": "scan_index",
             "description": "Batch local code and docs searches. checks follows query order. Its hit indexes the deduplicated results array from zero. miss means no result, omitted means the byte budget was exhausted. Resolve selected IDs for evidence.",
@@ -454,12 +628,13 @@ pub fn definitions() -> Value {
         },
         {
             "name": "find_references",
-            "description": "Find references/callers of a symbol by exact name; site scopes to one repo. context=true reads each call-site's source line into `text` (one file read per referenced file).",
+            "description": "Find exact symbol references, optionally scoped to one repo. With limit, truncated indicates more results. context=true reads only returned source lines.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "name": { "type": "string", "minLength": 1, "description": "Exact symbol name" },
                     "site": optional_site(),
+                    "limit": { "type": "integer", "minimum": 1, "maximum": u32::MAX, "description": "Maximum references to return. Omit for all." },
                     "context": { "type": "boolean", "default": false, "description": "Read each call-site's source line into `text`" }
                 },
                 "required": ["name"]
@@ -553,7 +728,7 @@ mod tests {
     fn definitions_expose_all_tools_with_schemas() {
         let defs = definitions();
         let tools = defs.as_array().expect("definitions is an array");
-        assert_eq!(tools.len(), 17);
+        assert_eq!(tools.len(), 19);
         for tool in tools {
             assert!(tool.get("name").and_then(Value::as_str).is_some());
             assert!(tool.get("description").and_then(Value::as_str).is_some());

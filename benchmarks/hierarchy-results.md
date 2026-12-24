@@ -78,4 +78,4 @@ python3 scripts/bench_mcp.py --data-home "$work/data" --suite pydantic_intents -
 python3 scripts/bench_mcp.py --data-home "$work/data" --suite pydantic_holdout --hierarchical --check-goals
 ```
 
-The last command exits unsuccessfully while the accuracy targets are unmet. Omit `--hierarchical` for the default comparison. Follow the [separate Decisions instructions](../README.md#optional-decisions-benchmark) for an explicitly authorized paid run.
+The last command exits unsuccessfully while the accuracy targets are unmet. Omit `--hierarchical` for the default comparison. Follow the [separate Decisions instructions](README.md#optional-decisions-benchmark) for an explicitly authorized paid run.

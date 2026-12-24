@@ -263,7 +263,7 @@ impl Embedder {
         })
     }
 
-    pub(crate) fn fingerprint(&self) -> &str {
+    pub fn fingerprint(&self) -> &str {
         &self.fingerprint
     }
 

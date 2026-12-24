@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.27,<2", "packaging>=24"]
+requires = ["hatchling>=1.27,<2", "packaging>=24", "tomli>=2; python_version < '3.11'"]
 build-backend = "hatchling.build"
 
 [project]
@@ -17,15 +17,18 @@ classifiers = [
   "Operating System :: MacOS :: MacOS X",
 ]
 
+[project.optional-dependencies]
+sdk = ["pydantic>=2.7,<3", "StrEnum>=0.4.15,<1; python_version < '3.11'"]
+
 [project.urls]
 Repository = "https://github.com/Magic-Man-us/dq-toolkit"
 Issues = "https://github.com/Magic-Man-us/dq-toolkit/issues"
 
 [project.scripts]
-dq-sql = "dq_toolkit:sql"
-dq-mcp = "dq_toolkit:mcp"
-dq-scan = "dq_toolkit:scan"
-dq-ingest = "dq_toolkit:ingest"
+dq-sql = "dq_toolkit._cli:sql"
+dq-mcp = "dq_toolkit._cli:mcp"
+dq-scan = "dq_toolkit._cli:scan"
+dq-ingest = "dq_toolkit._cli:ingest"
 
 [tool.hatch.version]
 path = ".claude-plugin/plugin.json"
@@ -38,4 +41,38 @@ packages = ["python/dq_toolkit"]
 path = "python/build_wheel.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["/Cargo.toml", "/Cargo.lock", "/crates", "/.claude-plugin/plugin.json", "/config/doc_sets.toml", "/data/*.jsonl", "/python", "/LICENSE"]
+include = ["/Cargo.toml", "/Cargo.lock", "/crates", "/.claude-plugin/plugin.json", "/config/doc_sets.toml", "/python", "/LICENSE",
+  # Explicit public datasets shared with the wheel build.
+  "/data/agent-skills.jsonl",
+  "/data/bandit.jsonl",
+  "/data/claude_agent_sdk_python.jsonl",
+  "/data/claude_agent_sdk_typescript.jsonl",
+  "/data/claude_code.jsonl",
+  "/data/claude_code_action.jsonl",
+  "/data/claude_code_monitoring.jsonl",
+  "/data/claude_code_repo.jsonl",
+  "/data/claude_code_security_review.jsonl",
+  "/data/cloudscape.jsonl",
+  "/data/fastapi.jsonl",
+  "/data/fastapi_api.jsonl",
+  "/data/fastmcp.jsonl",
+  "/data/hatchling.jsonl",
+  "/data/httpx2.jsonl",
+  "/data/logfire.jsonl",
+  "/data/mcp-py.jsonl",
+  "/data/monty.jsonl",
+  "/data/preact.jsonl",
+  "/data/pydantic.jsonl",
+  "/data/pydantic_ai.jsonl",
+  "/data/pydantic_settings.jsonl",
+  "/data/react.jsonl",
+  "/data/ruff.jsonl",
+  "/data/rusqlite.jsonl",
+  "/data/rust.jsonl",
+  "/data/rust_by_example.jsonl",
+  "/data/rust_reference.jsonl",
+  "/data/sqlalchemy.jsonl",
+  "/data/strands.jsonl",
+  "/data/tanstack_query.jsonl",
+  "/data/zustand.jsonl",
+]

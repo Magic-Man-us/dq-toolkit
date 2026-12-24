@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/dq-engine", "crates/dq-ingest", "crates/dq-scan", "crates/dq-sql", "crates/dq-mcp"]
+members = ["crates/dq-store", "crates/dq-engine", "crates/dq-ingest", "crates/dq-scan", "crates/dq-sql", "crates/dq-mcp"]
 
 [workspace.package]
-version = "0.2.0-rc.1"
+version = "0.2.0-rc.4"
 license = "MIT"
 edition = "2021"
 

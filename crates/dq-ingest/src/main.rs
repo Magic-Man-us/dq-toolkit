@@ -1,7 +1,6 @@
 mod audit;
 mod commands;
 pub(crate) mod common;
-pub(crate) mod html;
 pub(crate) mod mdx;
 mod parsers;
 mod refresh;
@@ -10,8 +9,13 @@ pub(crate) mod rst;
 mod source;
 pub(crate) mod splitter;
 mod tree;
+mod worker;
 
 fn main() {
+    if std::env::args_os().skip(1).eq(["--version"]) {
+        println!("{} {}", env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"));
+        return;
+    }
     let all_args: Vec<String> = std::env::args().skip(1).collect();
 
     if all_args.iter().any(|a| a == "--quiet" || a == "-q") {
@@ -62,6 +66,14 @@ fn run_refresh(args: &[String]) {
     if args.iter().any(|a| matches!(a.as_str(), "-h" | "--help")) {
         print_usage();
         return;
+    }
+    match worker::refresh(args) {
+        Ok(Some(code)) => std::process::exit(code),
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("refresh: {e}");
+            std::process::exit(1);
+        }
     }
     let mut flags = args.iter();
     while let Some(flag) = flags.next() {

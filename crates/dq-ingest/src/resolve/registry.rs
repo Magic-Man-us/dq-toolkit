@@ -51,7 +51,7 @@ pub fn registry_url(ecosystem: &str, name: &str) -> Option<String> {
 /// Fetch the registry JSON (network). Used by the orchestrator; not unit-tested.
 pub fn fetch(ecosystem: &str, name: &str) -> Option<String> {
     let url = registry_url(ecosystem, name)?;
-    let resp = crate::source::http_client()
+    let resp = dq_engine::fetch::http_client()
         .get(&url)
         .header("User-Agent", "dq-toolkit-resolve")
         .send()

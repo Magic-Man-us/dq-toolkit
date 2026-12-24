@@ -2,28 +2,19 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Validate intra-repo markdown links in skills/ — both the file and the #anchor.
+"""Check file paths and heading anchors across public Markdown documentation.
 
-Progressive-disclosure docs lean on cross-links (SKILL.md -> references -> examples),
-increasingly to a specific section via `path.md#anchor`. Those rot silently when a
-heading is renamed. This gate parses every relative markdown link under skills/,
-resolves the target file from the link's own location, slugifies the target's headings
-GitHub-style, and fails if the file or the anchor does not exist.
-
-  uv run scripts/check_doc_links.py   # exit 1 if any link's file or anchor is missing
-
-External links (http/https/mailto) are skipped. Headings inside fenced code blocks are
-not anchors and are ignored.
+Run from the checkout with python3 scripts/check_doc_links.py. External links
+and fenced examples are skipped.
 """
 
 from __future__ import annotations
 
 import re
-import sys
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
-_SCAN_ROOT = _ROOT / "skills"
+_DOC_DIRS = ("guides", "skills", "benchmarks", "python", "agents")
 
 _LINK = re.compile(r"\]\(([^)\s]+)\)")
 _HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
@@ -95,10 +86,9 @@ def check_link(src: Path, target: str, anchor_cache: dict[Path, set[str]]) -> st
 
 def main() -> int:
     anchor_cache: dict[Path, set[str]] = {}
-    docs = sorted(_SCAN_ROOT.rglob("*.md"))
-    if not docs:
-        print(f"no markdown under {_SCAN_ROOT}", file=sys.stderr)
-        return 1
+    docs = [_ROOT / "README.md", _ROOT / "CONTRIBUTING.md"]
+    for directory in _DOC_DIRS:
+        docs.extend(sorted((_ROOT / directory).rglob("*.md")))
 
     failed = 0
     checked = 0

@@ -110,7 +110,7 @@ pub struct LiveProbe;
 impl Probe for LiveProbe {
     fn url_has_llms(&self, homepage: &str) -> Option<String> {
         let url = format!("{}/llms.txt", homepage.trim_end_matches('/'));
-        let ok = crate::source::http_client()
+        let ok = dq_engine::fetch::http_client()
             .get(&url)
             .send()
             .map(|r| r.status().is_success())
@@ -129,7 +129,7 @@ impl Probe for LiveProbe {
             .or_else(|| std::env::var("GITHUB_TOKEN").ok());
 
         let get = |url: &str| {
-            let mut req = crate::source::http_client()
+            let mut req = dq_engine::fetch::http_client()
                 .get(url)
                 .header("User-Agent", "dq-toolkit-resolve");
             if let Some(t) = &token {
@@ -139,7 +139,7 @@ impl Probe for LiveProbe {
         };
 
         let resp = get(&format!("https://api.github.com/repos/{owner}/{repo}")).ok()?;
-        let body = crate::source::read_capped(resp).ok()?;
+        let body = dq_engine::fetch::read_capped(resp).ok()?;
         let v: serde_json::Value = serde_json::from_str(&body).ok()?;
         let branch = v["default_branch"].as_str()?.to_string();
         let ok = get(&format!(

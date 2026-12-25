@@ -23,7 +23,8 @@ pub(crate) fn predicate(site: &str) -> Option<&'static str> {
     })
 }
 
-#[derive(serde::Serialize, Debug)]
+#[derive(schemars::JsonSchema, serde::Serialize, Debug)]
+#[schemars(deny_unknown_fields)]
 pub struct Passage {
     pub section_line: usize,
     pub matched_text: bool,
@@ -99,7 +100,8 @@ pub fn scope(name: &str) -> Option<&'static str> {
 
 pub(crate) const ROOT: &str = "https://pydantic.dev/docs/";
 
-#[derive(serde::Serialize, Debug)]
+#[derive(schemars::JsonSchema, serde::Serialize, Debug)]
+#[schemars(deny_unknown_fields)]
 pub struct Branch {
     pub path: String,
     pub sections: i64,

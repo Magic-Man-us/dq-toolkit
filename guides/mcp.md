@@ -19,6 +19,10 @@ If your desktop client cannot find `dq-mcp`, use the absolute path from `command
 
 ## Verify the connection
 
+DQ uses the official Rust MCP SDK (`rmcp`). For stdio clients using protocol version `2025-06-18`, send `initialize` with `protocolVersion`, `capabilities` and `clientInfo`. Wait for the server reply, check the negotiated version and send `notifications/initialized` before listing or calling tools. Each request needs its own ID. Notifications have no ID.
+
+From the repository root, run `python3 scripts/mcp_stdio.py "$(command -v dq-mcp)" tools/list '{}'` to check discovery in a fresh session.
+
 Call `list_sources` with `{"kind":"doc"}`. Look for `pydantic`, then call `search_index` with `{"query":"model_validate","site":"pydantic","limit":3}`. Check the returned `mode` and open a result with `get_record` using its `url`.
 
 | Goal | Tools |

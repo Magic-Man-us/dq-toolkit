@@ -8,7 +8,7 @@ use rusqlite::{params_from_iter, Connection, OptionalExtension, Result, ToSql};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(schemars::JsonSchema, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Relation {
     Inherits,
@@ -21,7 +21,8 @@ pub enum Relation {
     SuggestedBy,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(schemars::JsonSchema, Debug, Serialize)]
+#[schemars(deny_unknown_fields)]
 pub struct Suggestion {
     pub relation: Relation,
     pub signature: String,
@@ -29,7 +30,8 @@ pub struct Suggestion {
     pub via: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(schemars::JsonSchema, Debug, Serialize)]
+#[schemars(deny_unknown_fields)]
 pub struct Neighborhood {
     pub source_url: String,
     pub neighbors_used: usize,

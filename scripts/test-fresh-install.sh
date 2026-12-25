@@ -17,19 +17,9 @@ for b in dq-scan dq-sql dq-mcp dq-ingest; do
   [ -x "$SRC_BIN/$b" ] || { echo "missing $SRC_BIN/$b — build first (cargo build --workspace)"; exit 1; }
 done
 
-python3 - "$REPO/.claude-plugin/plugin.json" "$SRC_BIN/dq-mcp" <<'PYTHON'
-import json
-import subprocess
-import sys
-
-with open(sys.argv[1]) as manifest:
-    version = json.load(manifest)["version"]
-request = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
-reply = subprocess.check_output([sys.argv[2]], input=json.dumps(request) + "\n", text=True, timeout=10)
-actual = json.loads(reply)["result"]["serverInfo"]["version"]
-if actual != version:
-    sys.exit(f"MCP version {actual} differs from plugin version {version}")
-PYTHON
+expected=$(jq -r .version "$REPO/.claude-plugin/plugin.json")
+actual=$(python3 "$REPO/scripts/mcp_stdio.py" "$SRC_BIN/dq-mcp")
+[ "$actual" = "$expected" ] || { echo "MCP version $actual differs from plugin version $expected" >&2; exit 1; }
 
 T="$(mktemp -d)"
 # Cleanup must not decide the result: under `set -e` a failing EXIT trap turns a pass into exit 1.
@@ -99,13 +89,10 @@ case "$msg" in *"- strands ("*) pass "doc catalog lists the sets" ;; *) fail "do
 # The MCP server as Claude Code starts it: through launch-mcp.sh, with only the plugin env and a
 # minimal PATH (no dq-sql on it). The marketplace layout has no bin/ under the plugin root.
 [ ! -e "$T/plugin/bin/dq-sql" ] || fail "staged plugin root unexpectedly has bin/dq-sql"
-reply="$(printf '%s\n' \
-  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}' \
-  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_index","arguments":{"query":"model_validate","kind":"doc","limit":1}}}' \
-  | env -i PATH=/usr/bin:/bin HOME="$HOME" XDG_CACHE_HOME="$XDG_CACHE_HOME" XDG_DATA_HOME="$XDG_DATA_HOME" \
-      CLAUDE_PLUGIN_ROOT="$CLAUDE_PLUGIN_ROOT" CLAUDE_PLUGIN_DATA="$CLAUDE_PLUGIN_DATA" \
-      "$S/launch-mcp.sh" 2>&1 | grep '"id":2')" || fail "no reply from the MCP server"
+reply="$(env -i PATH=/usr/bin:/bin HOME="$HOME" XDG_CACHE_HOME="$XDG_CACHE_HOME" XDG_DATA_HOME="$XDG_DATA_HOME" \
+    CLAUDE_PLUGIN_ROOT="$CLAUDE_PLUGIN_ROOT" CLAUDE_PLUGIN_DATA="$CLAUDE_PLUGIN_DATA" \
+    python3 "$REPO/scripts/mcp_stdio.py" "$S/launch-mcp.sh" tools/call \
+    '{"name":"search_index","arguments":{"query":"model_validate","kind":"doc","limit":1}}' | jq -c .)" || fail "no reply from the MCP server"
 case "$reply" in
   *'"isError":true'*) fail "MCP search_index failed: $reply" ;;
   *'mode'*'hybrid'*) pass "MCP server answers search_index (hybrid)" ;;

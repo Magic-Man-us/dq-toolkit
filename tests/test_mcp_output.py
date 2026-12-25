@@ -8,6 +8,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -15,6 +16,10 @@ from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from mcp_stdio import connect  # noqa: E402
+
 
 BIN = Path(os.environ.get("DQ_TEST_BIN_DIR", "target/debug")).resolve()
 URL = "https://pydantic.dev/docs/ai/graph/intro/#widget"
@@ -74,26 +79,11 @@ class OutputContracts(unittest.TestCase):
         self, calls: list[tuple[str, dict[str, Any]]], **options: str
     ) -> list[dict[str, Any]]:
         """List tools and invoke the batch in a single stdio session."""
-        requests = [
-            ("initialize", {"protocolVersion": "2025-06-18"}),
-            ("tools/list", {}),
-            *(("tools/call", {"name": n, "arguments": a}) for n, a in calls),
-        ]
-        lines = [
-            json.dumps(dict(jsonrpc="2.0", id=i, method=method, params=params))
-            for i, (method, params) in enumerate(requests)
-        ]
-        output = subprocess.check_output(
-            [BIN / "dq-mcp"],
-            input="\n".join(lines) + "\n",
-            text=True,
-            cwd=self.root,
-            timeout=30,
-            env=self.env | options,
-        )
-        replies = [json.loads(line)["result"] for line in output.splitlines()]
-        self.assertEqual(len(replies), len(requests))
-        return replies[1:]
+        with connect(BIN / "dq-mcp", self.env | options, self.root) as (rpc, _, _):
+            return [rpc("tools/list", {})] + [
+                rpc("tools/call", {"name": name, "arguments": args})
+                for name, args in calls
+            ]
 
     def check_reply(
         self, schema: dict[str, Any], reply: dict[str, Any], *, empty: bool = False
@@ -113,6 +103,50 @@ class OutputContracts(unittest.TestCase):
         self.assertFalse(validator.is_valid(value | {key: [{}]}))
         bad = dict.fromkeys(value[key][0], [])
         self.assertFalse(validator.is_valid(value | {key: [bad]}))
+
+    def test_invalid_startup(self) -> None:
+        """Reject incomplete initialization and early calls from legacy clients."""
+        for method, params in (
+            ("initialize", {}),
+            ("initialize", {"protocolVersion": "2025-06-18"}),
+            ("tools/list", {}),
+            ("tools/call", {"name": "list_sources", "arguments": {}}),
+        ):
+            with self.subTest(method=method, params=params):
+                message = dict(jsonrpc="2.0", id=1, method=method, params=params)
+                result = subprocess.run(
+                    [BIN / "dq-mcp"],
+                    input=json.dumps(message) + "\n",
+                    text=True,
+                    capture_output=True,
+                    timeout=5,
+                    env=self.env,
+                )
+                reply = json.loads(result.stdout)
+                self.assertEqual(reply["id"], 1)
+                self.assertIn("error", reply)
+                self.assertNotIn("result", reply)
+
+    def test_inputs(self) -> None:
+        """Check nested constraints and profile-specific discovery."""
+        for reader in (False, True):
+            options = {"DQ_MCP_PROFILE": "reader"} if reader else {}
+            (catalog,) = self.invoke([], **options)
+            schemas = {t["name"]: t["inputSchema"] for t in catalog["tools"]}
+            for name, schema in schemas.items():
+                Draft202012Validator.check_schema(schema)
+                if name in CALLS:
+                    Draft202012Validator(schema).validate(CALLS[name])
+            fields = schemas["search_index"]["properties"]
+            for field in ("task", "rerank", "hierarchical"):
+                self.assertEqual(field in fields, not reader)
+            refs = Draft202012Validator(schemas["find_references"])
+            for limit in (None, 0, True, 2**32):
+                self.assertFalse(refs.is_valid({"name": "x", "limit": limit}))
+            refs.validate({"name": "x", "limit": 2**32 - 1})
+            scan = Draft202012Validator(schemas["scan_pydantic"])
+            for queries in ([], [""], ["x" * 513], ["x"] * 17):
+                self.assertFalse(scan.is_valid({"queries": queries}))
 
     def test_profiles(self) -> None:
         """Match nested outputs including omitted fields, warning notes and nulls."""

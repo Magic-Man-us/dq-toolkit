@@ -14,3 +14,6 @@ percent-encoding = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 dq-sql = { path = "../dq-sql" }
+rmcp = { version = "3.17", default-features = false, features = ["server", "transport-io"] }
+schemars = "1"
+tokio = { version = "1", features = ["rt", "macros", "sync"] }

@@ -1,25 +1,46 @@
 //! Read-only views over the existing offline tools. Resource URIs never resolve to files or network requests.
-use crate::{error, success, tools};
+use crate::tools;
 use percent_encoding::{percent_decode_str, utf8_percent_encode, NON_ALPHANUMERIC};
+use rmcp::model::{ErrorData, ReadResourceResult, Resource, ResourceContents, ResourceTemplate};
 use serde_json::{json, Value};
 
 const ROOT: &str = "dq://index/";
 
-pub fn list() -> Value {
-    json!({"resources": [
-        {"uri":"dq://index/code","name":"Code repositories","description":"Repositories, symbol counts and revision status. Use the definition template for a symbol.","mimeType":"application/json"},
-        {"uri":"dq://index/docs","name":"Documentation sets","description":"Indexed sets and refresh status. Use the docs template with a set name and query.","mimeType":"application/json"},
-        {"uri":"dq://index/pydantic","name":"Pydantic documentation","description":"Browse the offline documentation tree. Follow resource_uri links for branches and sections.","mimeType":"application/json"}
-    ]})
+pub fn list() -> Vec<Resource> {
+    vec![
+        Resource::new("dq://index/code", "Code repositories")
+            .with_description(
+                "Repositories, symbol counts and revision status. Use the definition template for a symbol.",
+            )
+            .with_mime_type("application/json"),
+        Resource::new("dq://index/docs", "Documentation sets")
+            .with_description(
+                "Indexed sets and refresh status. Use the docs template with a set name and query.",
+            )
+            .with_mime_type("application/json"),
+        Resource::new("dq://index/pydantic", "Pydantic documentation")
+            .with_description(
+                "Browse the offline documentation tree. Follow resource_uri links for branches and sections.",
+            )
+            .with_mime_type("application/json"),
+    ]
 }
 
-pub fn templates() -> Value {
-    json!({"resourceTemplates":[
-        {"uriTemplate":"dq://index/definition/{name}","name":"Code definitions","description":"Find definitions by symbol name across indexed repositories.","mimeType":"application/json"},
-        {"uriTemplate":"dq://index/docs/{site}/{query}","name":"Search documentation","description":"Search a documentation set by name and lexical query.","mimeType":"application/json"},
-        {"uriTemplate":"dq://index/pydantic/{query}","name":"Browse Pydantic","description":"Use a percent-encoded branch path such as docs%2Fai%2F or a topic.","mimeType":"application/json"},
-        {"uriTemplate":"dq://index/record/{url}","name":"Indexed record","description":"Read a code or doc result by its percent-encoded index URL.","mimeType":"application/json"}
-    ]})
+pub fn templates() -> Vec<ResourceTemplate> {
+    vec![
+        ResourceTemplate::new("dq://index/definition/{name}", "Code definitions")
+            .with_description("Find definitions by symbol name across indexed repositories.")
+            .with_mime_type("application/json"),
+        ResourceTemplate::new("dq://index/docs/{site}/{query}", "Search documentation")
+            .with_description("Search a documentation set by name and lexical query.")
+            .with_mime_type("application/json"),
+        ResourceTemplate::new("dq://index/pydantic/{query}", "Browse Pydantic")
+            .with_description("Use a percent-encoded branch path such as docs%2Fai%2F or a topic.")
+            .with_mime_type("application/json"),
+        ResourceTemplate::new("dq://index/record/{url}", "Indexed record")
+            .with_description("Read a code or doc result by its percent-encoded index URL.")
+            .with_mime_type("application/json"),
+    ]
 }
 
 fn parameter(raw: &str) -> Option<String> {
@@ -71,24 +92,21 @@ fn links(body: &mut Value) {
     }
 }
 
-pub fn read(id: Value, params: &Value, session: &mut dq_sql::session::Session) -> Value {
-    let Some(uri) = params.get("uri").and_then(Value::as_str) else {
-        return error(id, -32602, "Expected a resource URI");
-    };
-    let Some((tool, args)) = request(uri) else {
-        return error(id, -32002, "Unknown index resource");
-    };
-    let Ok(mut body) = tools::dispatch(session, tool, &args) else {
-        return error(id, -32603, "Index read failed");
-    };
+pub fn read(
+    uri: &str,
+    session: &mut dq_sql::session::Session,
+) -> Result<ReadResourceResult, ErrorData> {
+    let (tool, args) = request(uri)
+        .ok_or_else(|| ErrorData::resource_not_found("Unknown index resource", None))?;
+    let mut body = tools::dispatch(session, tool, &args)
+        .map_err(|_| ErrorData::internal_error("Index read failed", None))?;
     links(&mut body);
-    let Ok(text) = tools::encode(&body) else {
-        return error(id, -32603, "Index resource too large");
-    };
-    success(
-        id,
-        json!({"contents":[{"uri":uri,"mimeType":"application/json","text":text}]}),
+    let text = tools::encode(&body)
+        .map_err(|_| ErrorData::internal_error("Index resource too large", None))?;
+    Ok(ReadResourceResult::new(vec![ResourceContents::text(
+        text, uri,
     )
+    .with_mime_type("application/json")]))
 }
 
 #[cfg(test)]

@@ -9,11 +9,16 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from mcp_stdio import connect  # noqa: E402
 
 
 class Reliability(unittest.TestCase):
@@ -129,9 +134,7 @@ class Reliability(unittest.TestCase):
             ("--repo", old),
             ("--init-snapshot-stage",),
         ):
-            self.assertNotEqual(
-                self.call(*cmd, *args, check=False).returncode, 0
-            )
+            self.assertNotEqual(self.call(*cmd, *args, check=False).returncode, 0)
             self.assertEqual(self.sources("code"), before)
         self.call(*cmd, "--retire-snapshot", old)
         self.assertFalse(self.sources("code"))
@@ -151,9 +154,7 @@ class Reliability(unittest.TestCase):
         with closing(sqlite3.connect(batch)) as db, db:
             db.execute("ATTACH DATABASE ? AS live", (str(self.db),))
             db.execute("INSERT INTO sources SELECT * FROM live.sources")
-        self.call(
-            "dq-sql", "index", "--snapshot", tree, "--revision", "3" * 40
-        )
+        self.call("dq-sql", "index", "--snapshot", tree, "--revision", "3" * 40)
         self.env["XDG_DATA_HOME"] = original
         with closing(sqlite3.connect(batch)) as db, db:
             db.execute("ATTACH DATABASE ? AS live", (str(self.db),))
@@ -231,7 +232,6 @@ class Reliability(unittest.TestCase):
             return "resources/read", {"uri": "dq://index/" + route}
 
         requests = [
-            ("initialize", {}),
             ("tools/list", {}),
             tool("search_pydantic", query="Widget", scope="graph"),
             tool("scan_pydantic", queries=["Widget", "Widget"]),
@@ -244,22 +244,8 @@ class Reliability(unittest.TestCase):
             resource("docs/pydantic/Fruit"),
             resource("record/" + quote(url, safe="")),
         ]
-        lines = [
-            json.dumps(dict(jsonrpc="2.0", id=i, method=method, params=params))
-            for i, (method, params) in enumerate(requests)
-        ]
-        output = subprocess.run(
-            ["dq-mcp"],
-            input="\n".join(lines) + "\n",
-            capture_output=True,
-            check=True,
-            text=True,
-            env=self.env,
-            cwd=self.root,
-            timeout=20,
-        )
-        replies = [json.loads(s)["result"] for s in output.stdout.splitlines()]
-        self.assertEqual(len(replies), len(requests))
+        with connect("dq-mcp", self.env, self.root) as (rpc, info, _):
+            replies = [info] + [rpc(method, params) for method, params in requests]
         self.assertIn("resources", replies[0]["capabilities"])
         names = {t["name"] for t in replies[1]["tools"]}
         self.assertEqual(len(names), 14)
@@ -292,9 +278,7 @@ class Reliability(unittest.TestCase):
             conn.execute("BEGIN EXCLUSIVE")
             result = self.call("dq-sql", "sources", check=False)
             self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(
-                self.db.stat().st_ino, old, result.stderr + result.stdout
-            )
+            self.assertEqual(self.db.stat().st_ino, old, result.stderr + result.stdout)
         finally:
             conn.close()
         self.assertTrue(self.sources("code"))
@@ -383,9 +367,7 @@ class Reliability(unittest.TestCase):
     def test_refresh_recreates_output(self) -> None:
         """Restore missing output even if the recipe is still fresh."""
         self.manifest.write_text(
-            self.manifest.read_text().replace(
-                "cadence_days=0", "cadence_days=30"
-            )
+            self.manifest.read_text().replace("cadence_days=0", "cadence_days=30")
         )
         self.seed_docs()
         self.out.rename(self.out.with_suffix(".bak"))
@@ -453,9 +435,7 @@ class Reliability(unittest.TestCase):
         result = self.call("dq-sql", "import", dump, check=False)
         self.assertNotEqual(result.returncode, 0)
         with sqlite3.connect(self.db) as db:
-            self.assertEqual(
-                db.execute("SELECT count(*) FROM refs").fetchone()[0], 0
-            )
+            self.assertEqual(db.execute("SELECT count(*) FROM refs").fetchone()[0], 0)
         self.assertEqual(self.sources("doc")[0]["symbols"], 1)
 
     def test_export_roundtrip(self) -> None:
@@ -548,12 +528,8 @@ class Reliability(unittest.TestCase):
             [("apple", "apple fruit", "food")] * 59
             + [("grape", "grape vine", "plants")]
         )
-        self.assertEqual(
-            self.search("grape", "--category", "plants")["total"], 1
-        )
-        self.assertEqual(
-            self.search("apple", "--category", "plants")["total"], 1
-        )
+        self.assertEqual(self.search("grape", "--category", "plants")["total"], 1)
+        self.assertEqual(self.search("apple", "--category", "plants")["total"], 1)
 
     def test_filtered_hybrid_search(self) -> None:
         """The dense side should reach a category with no lexical match."""
@@ -573,9 +549,7 @@ class Reliability(unittest.TestCase):
             "--site",
             "guide",
         )
-        self.assertEqual(
-            json.loads(result.stdout)["results"][0]["signature"], "grape"
-        )
+        self.assertEqual(json.loads(result.stdout)["results"][0]["signature"], "grape")
 
     def test_vector_total(self) -> None:
         """Total count cannot exclude a row available on a later page."""
@@ -611,9 +585,7 @@ class Reliability(unittest.TestCase):
         config["max_length"] = 1
         (other / "config.json").write_text(json.dumps(config))
         self.env["DQ_EMBED_MODEL"] = str(other)
-        response = self.call(
-            "dq-sql", "search", "apple", "--mode", "vector", "--json"
-        )
+        response = self.call("dq-sql", "search", "apple", "--mode", "vector", "--json")
         self.assertEqual(json.loads(response.stdout)["mode"], "lexical")
         result = self.call("dq-sql", "embed")
         actual = self.search("apple")["results"][0]["signature"]

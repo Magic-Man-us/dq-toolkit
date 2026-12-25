@@ -421,18 +421,23 @@ pub fn call(name: &str, args: &Value) -> Result<Value, EngineError> {
     }
 }
 
-/// The `tools/list` payload: every tool's name, description, and input schema.
+/// Advertise the exact contracts of the selected profile.
 pub fn definitions() -> Value {
     let mut tools = all_definitions();
-    if reader_mode() {
-        let items = tools.as_array_mut().unwrap();
+    let reader = reader_mode();
+    let items = tools.as_array_mut().unwrap();
+    if reader {
         items.retain(|t| t["name"].as_str().is_some_and(reader_tool));
-        for tool in items {
-            if tool["name"] == "search_index" {
-                let props = tool["inputSchema"]["properties"].as_object_mut().unwrap();
-                for key in ["task", "hierarchical", "rerank"] {
-                    props.remove(key);
-                }
+    }
+    for tool in items {
+        let name = tool["name"].as_str().unwrap();
+        if reader_tool(name) {
+            tool["outputSchema"] = crate::output::schema(name, reader);
+        }
+        if reader && tool["name"] == "search_index" {
+            let props = tool["inputSchema"]["properties"].as_object_mut().unwrap();
+            for key in ["task", "hierarchical", "rerank"] {
+                props.remove(key);
             }
         }
     }
@@ -444,7 +449,7 @@ pub fn reader_mode() -> bool {
     std::env::var_os("DQ_MCP_PROFILE").is_some_and(|v| v == "reader")
 }
 
-fn reader_tool(name: &str) -> bool {
+pub(super) fn reader_tool(name: &str) -> bool {
     matches!(
         name,
         "search_index"
@@ -733,6 +738,12 @@ mod tests {
             assert!(tool.get("name").and_then(Value::as_str).is_some());
             assert!(tool.get("description").and_then(Value::as_str).is_some());
             assert_eq!(tool["inputSchema"]["type"], "object");
+            if reader_tool(tool["name"].as_str().unwrap()) {
+                assert_eq!(tool["outputSchema"]["type"], "object");
+                assert!(tool["outputSchema"]["required"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty()));
+            }
         }
     }
 

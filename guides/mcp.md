@@ -25,12 +25,19 @@ Call `list_sources` with `{"kind":"doc"}`. Look for `pydantic`, then call `searc
 |---|---|
 | Inspect the index | `list_sources`, `list_repos`, `inspect_schema` |
 | Search one question or a batch | `search_index`, `scan_index` |
+| Look up Pydantic documentation or scan several questions | `search_pydantic`, `scan_pydantic` |
 | Read indexed content by URL | `get_record`, `get_records` |
 | Get a live copy of an indexed documentation page | `fetch_doc_page` |
 | Navigate code | `goto_definition`, `find_references`, `explore_symbol` |
 | Match text or syntax | `grep_source`, `ast_query` |
 | Retrieve selected records and citations | `resolve_records`, `get_citations` |
 | Save and recall task feedback | `annotate_records`, `recall_records` |
+
+## Read structured results
+
+All 14 tools in the [reader profile](managed.md) advertise a JSON Schema in `tools/list` under `outputSchema`. The same tools advertise schemas in standalone mode. Use the schema from the running server. For example, standalone `get_record` returns record IDs and revisions while the reader returns the indexed content without those handles.
+
+For a successful call, validate `result.structuredContent` against the tool’s schema. The first text block contains the same JSON for existing clients. Check `isError` first. Failures carry a text message and omit `structuredContent`. The five standalone-only tools keep their existing text responses.
 
 ## Find several answers and cite the evidence
 

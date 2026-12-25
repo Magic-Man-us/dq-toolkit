@@ -27,6 +27,7 @@ fn stdio_reads_commits_and_recovers_from_errors_without_a_cli_binary() {
             let reply: Value = serde_json::from_str(&line).unwrap();
             let text = reply["result"]["content"][0]["text"].as_str().unwrap();
             if reply["result"]["isError"] == true {
+                assert!(reply["result"].get("structuredContent").is_none());
                 Err(text.to_string())
             } else {
                 if matches!(name, "search_index" | "get_record" | "get_records") {
@@ -35,7 +36,9 @@ fn stdio_reads_commits_and_recovers_from_errors_without_a_cli_binary() {
                         last_hit.set(reply["result"]["_meta"]["dq_cache_hit"].as_bool().unwrap());
                     }
                 }
-                Ok(serde_json::from_str::<Value>(text).unwrap())
+                let content = serde_json::from_str::<Value>(text).unwrap();
+                assert_eq!(reply["result"]["structuredContent"], content);
+                Ok(content)
             }
         };
         assert!(call("list_repos", json!({})).is_err());

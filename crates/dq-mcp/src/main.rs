@@ -7,6 +7,7 @@
 
 mod dq;
 mod hints;
+mod output;
 mod resources;
 mod tools;
 
@@ -157,22 +158,31 @@ fn tools_call(
     // protocol-level error — the model sees the message and can adapt.
     let start = std::time::Instant::now();
     let reply = tools::dispatch(session, name, args).and_then(|result| {
+        let structured = tools::reader_tool(name);
+        if structured && !result.is_object() {
+            return Err(EngineError(format!("{name}: expected a result object")));
+        }
         let text = tools::encode(&result)?;
         if let Some(hints) = hints {
             hints.record(name, &result);
         }
-        Ok(text)
+        Ok((text, structured.then_some(result)))
     });
     match reply {
-        Ok(text) => success(
-            id,
-            json!({
-                "content": [{ "type": "text", "text": text }],
+        Ok((text, structured)) => {
+            let mut reply = json!({
+                "content": [{ "type": "text" }],
                 "isError": false,
                 "_meta":{"dq_worker_us":start.elapsed().as_micros() as u64,
                          "dq_cache_hit":name=="search_index" && session.cache_hit()},
-            }),
-        ),
+            });
+            // Move both representations into the reply without cloning large bodies.
+            reply["content"][0]["text"] = Value::String(text);
+            if let Some(value) = structured {
+                reply["structuredContent"] = value;
+            }
+            success(id, reply)
+        }
         Err(EngineError(message)) => success(
             id,
             json!({

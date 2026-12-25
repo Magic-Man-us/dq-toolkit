@@ -21,7 +21,7 @@ The marketplace tracks the default GitHub branch. For the release candidate or l
 For the published preview, clone its tag into a new directory.
 
 ```bash
-git clone --branch dq-toolkit--v0.2.0-rc.4 --depth 1 https://github.com/Magic-Man-us/dq-toolkit.git
+git clone --branch dq-toolkit--v0.2.0-rc.5 --depth 1 https://github.com/Magic-Man-us/dq-toolkit.git
 claude --plugin-dir "$PWD/dq-toolkit"
 ```
 

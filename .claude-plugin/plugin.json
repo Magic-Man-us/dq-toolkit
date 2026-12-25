@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "dq-toolkit",
-  "version": "0.2.0-rc.4",
+  "version": "0.2.0-rc.5",
   "description": "Search local code and documentation, compare results in batches and retrieve citations through MCP.",
   "author": {
     "name": "magicman"

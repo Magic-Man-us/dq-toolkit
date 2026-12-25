@@ -38,6 +38,7 @@ jobs:
         run: |
           DQ_TEST_BIN_DIR="$PWD/target/debug" python3 -m unittest discover -s scripts -p test_bench_mcp.py
           python3 scripts/pydantic_eval.py --check
+          python3 -m unittest discover -s tests -p test_doc_routes.py
       - name: Decisions benchmark contract (offline)
         run: python3 -m unittest discover -s scripts -p test_decisions_bench.py
       - name: fresh plugin install loads and embeds the docs

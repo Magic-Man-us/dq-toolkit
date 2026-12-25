@@ -173,6 +173,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         })),
         catalog: OnceLock::new(),
     };
+    // Keep initialization and tool discovery responsive while the local model loads.
+    if tools::reader_mode() && std::env::var("DQ_MCP_WARM").as_deref() == Ok("1") {
+        let worker = server.worker.clone();
+        tokio::task::spawn_blocking(move || worker.blocking_lock().session.warm_reader());
+    }
     server.serve(stdio_pipes()).await?.waiting().await?;
     Ok(())
 }

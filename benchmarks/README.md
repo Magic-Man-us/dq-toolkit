@@ -46,3 +46,46 @@ get_many, refs-context, explore budget, pagination) landed on origin/main.
 
 Regenerate: `python3 scripts/bench.py --iters 2000 --json` and
 `for m in lexical hybrid vector; do scripts/search-eval.py bin/dq-sql --mode $m; done`.
+
+## Document routing
+
+Run the 48 pinned public questions against a disposable data directory with
+the Pydantic documents and matching cached embeddings. Build the release
+binaries first. This command measures warm, end-to-end stdio searches with ten
+results and checks that hybrid retrieval ran.
+
+```bash
+python3 scripts/bench_doc_routes.py --data-home "$work/data"
+```
+
+The local baseline uses `search_pydantic` with the default scope. For an
+optional paid comparison, provide `GOOGLE_API_KEY` through the environment
+and run the same command with an isolated Pydantic AI dependency.
+
+```bash
+uv run --no-project --with 'pydantic-ai-slim[google]==2.84.0' \
+  python scripts/bench_doc_routes.py --data-home "$work/data" --send --limit 1
+```
+
+Remove `--limit 1` for 48 decisions. Only fixed, hash-checked public question
+text and the scope selection instructions go to Google. The comparison
+includes routing latency. An unavailable judge stops the comparison.
+Production searches never call Google.
+
+On one frozen index, two runs per build in alternating order gave the
+following exact-section counts. These questions were used during development.
+New questions are needed to estimate performance on unfamiliar requests.
+
+| Reader | First | First five | First ten | Median | p95 |
+|---|---:|---:|---:|---:|---:|
+| a898e10 | 9/48 | 19/48 | 23/48 | 77–80 ms | 93–98 ms |
+| Question ranking | 11/48 | 24/48 | 31/48 | 35 ms | 44 ms |
+
+The 30 intent questions rose from 8 to 13 hits in the first five. The other
+18 remained at 11. Direct identifier lookups retained 627/636 in the first
+five. Timing depends on the index, hardware and cache state.
+
+For a persistent reader set `DQ_MCP_PROFILE=reader` and `DQ_MCP_WARM=1`.
+The worker opens the index and loads the matching cached model in the
+background. A call arriving during warmup can still wait for the worker.
+Leaving warmup off saves memory for clients that only use exact lookups.

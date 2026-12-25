@@ -9,10 +9,22 @@ pub fn search_partition(site: Option<&str>) -> Option<&str> {
     }
 }
 
+pub(crate) const CURRENT_REPOS: &[&str] = &[
+    "pydantic",
+    "jiter",
+    "monty",
+    "logfire",
+    "httpx2",
+    "pydantic-ai-blog",
+];
+
 // The same predicate must restrict both BM25 and KNN before each candidate limit.
 pub(crate) fn predicate(site: &str) -> Option<&'static str> {
     Some(match site {
-        "pydantic_all" => "s.repo IN ('pydantic','jiter','monty','logfire','httpx2','pydantic-ai-blog')",
+        "pydantic_all" => {
+            static SQL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+            SQL.get_or_init(|| format!("s.repo IN ('{}')", CURRENT_REPOS.join("','")))
+        },
         "pydantic_ai" => "((s.repo='pydantic' AND s.category='ai') OR s.repo='pydantic-ai-blog')",
         "pydantic_graph" => "s.repo='pydantic' AND s.category='ai' AND (s.path GLOB 'docs/ai/graph/*' OR s.path GLOB 'docs/ai/api/pydantic_graph/*')",
         "pydantic_harness" => "s.repo='pydantic' AND s.category='ai' AND (s.path='docs/ai/harness' OR s.path GLOB 'docs/ai/harness/*')",

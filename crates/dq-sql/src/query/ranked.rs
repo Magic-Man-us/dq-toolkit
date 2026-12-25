@@ -49,7 +49,7 @@ impl Retrieval<'_> {
             0
         };
         if page.offset >= depth {
-            return Ok(search_window(index, self, page)?);
+            return Ok(search_window(index, self, page, rerank_docs)?);
         }
         let query = self.query;
         let prefix = Window {
@@ -57,7 +57,7 @@ impl Retrieval<'_> {
             offset: 0,
             ..page
         };
-        let (mut hits, total) = search_window(index, self, prefix)?;
+        let (mut hits, total) = search_window(index, self, prefix, rerank_docs)?;
         if rerank_docs {
             rerank::rerank(query, &mut hits);
         }

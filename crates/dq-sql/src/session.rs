@@ -251,6 +251,15 @@ impl Session {
         Ok(())
     }
 
+    /// Open the read-only index and load its matching cached embedder if available.
+    /// A missing index or model is retried by the next real request.
+    pub fn warm_reader(&mut self) {
+        if self.connect().is_ok() {
+            let index = &self.store.as_ref().unwrap().index;
+            self.model.get(index, SearchMode::Hybrid, None, Some("doc"));
+        }
+    }
+
     /// Whether the most recent search used the session page cache.
     pub fn cache_hit(&self) -> bool {
         self.cache_hit

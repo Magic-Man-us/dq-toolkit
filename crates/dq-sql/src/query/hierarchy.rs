@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 const PAGE_LIMIT: usize = 6;
 const SECTION_LIMIT: usize = 40;
 
-fn keywords(text: &str) -> String {
+pub(super) fn keywords(text: &str) -> String {
     const STOP: &str = "a an the and or as at by of on for to in from with is are it its i my do does can how if that this when where which what why should have has be one them";
     let words: Vec<_> = text
         .split_whitespace()
@@ -34,6 +34,93 @@ fn keywords(text: &str) -> String {
 
 fn page(url: &str) -> &str {
     url.split_once('#').map_or(url, |(base, _)| base)
+}
+
+pub(super) fn is_question(query: &str) -> bool {
+    query.split_whitespace().nth(3).is_some()
+        && (query.trim_end().ends_with('?')
+            || matches!(
+                query
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "how" | "which" | "why" | "when" | "where" | "what" | "can" | "does"
+            ))
+}
+
+// Questions often paraphrase a heading. Give both rankers the same initial
+// vote, halving it after six places. Reward corroborating sections on the
+// same page and path terms without fetching bodies or excluding other sites.
+pub(super) fn rank_question(
+    focused: &str,
+    site: Option<&str>,
+    lexical: &[Candidate],
+    dense: &[Candidate],
+) -> Vec<Candidate> {
+    let words = terms(focused);
+    let prefer_docs = matches!(site, Some("pydantic_all" | "pydantic_ai"))
+        && !words.contains("blog")
+        && !words.contains("article");
+    let mut support = HashMap::new();
+    let mut docs = HashMap::new();
+    for list in [lexical, dense] {
+        for (i, row) in list.iter().take(POOL).enumerate() {
+            if !row.url.is_empty() {
+                *support.entry(page(&row.url)).or_insert(0.0) += 1.0 / (i + 2) as f64;
+            }
+            let score = 6.0 / (i + 6) as f64;
+            docs.entry(row.key()).or_insert((0.0, row)).0 += score;
+        }
+    }
+    let mut ranked: Vec<_> = docs
+        .into_values()
+        .map(|(s, r)| {
+            let base = page(&r.url);
+            let path = base
+                .split_once("://")
+                .and_then(|(_, url)| url.split_once('/'))
+                .map_or(base, |(_, path)| path);
+            let matched = words.intersection(&terms(path)).count().min(3);
+            let heading = r.url.split_once('#').map_or(0, |(_, anchor)| {
+                terms(anchor)
+                    .iter()
+                    .filter(|word| {
+                        words.contains(word.as_str())
+                            || word
+                                .strip_suffix("ing")
+                                .is_some_and(|stem| words.contains(stem))
+                    })
+                    .count()
+            });
+            let reference = if prefer_docs && base.starts_with(super::pydantic::docs::ROOT) {
+                0.5
+            } else {
+                0.0
+            };
+            let score = s
+                + 0.3 * support.get(base).copied().unwrap_or_default()
+                + 0.25 * matched as f64
+                + 0.05 * heading.min(3) as f64
+                + reference;
+            (score, r)
+        })
+        .collect();
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.id.cmp(&b.1.id)));
+    let mut rows: Vec<_> = ranked.into_iter().map(|(_, r)| r.clone()).collect();
+    // Keep every earlier page stable when a larger offset grows the pool.
+    if lexical.len() > POOL || dense.len() > POOL {
+        let mut seen: HashSet<_> = rows.iter().map(Candidate::key).collect();
+        for i in POOL..lexical.len().max(dense.len()) {
+            for row in [lexical.get(i), dense.get(i)].into_iter().flatten() {
+                if seen.insert(row.key()) {
+                    rows.push(row.clone());
+                }
+            }
+        }
+    }
+    rows
 }
 
 fn expand(
@@ -153,4 +240,55 @@ pub(super) fn search(
         hits_by_ids(conn, &ids, request.query, window.output)?,
         scores.len() as i64,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focus_only_natural_questions() {
+        assert!(!is_question("GraphBuilder.run()"));
+        assert!(!is_question("docs/ai/graph/"));
+        assert!(is_question("How do I resume a workflow"));
+        assert_eq!(keywords("How do I resume a workflow"), "resume workflow");
+        assert!(!keywords("how can I do that").is_empty());
+    }
+
+    #[test]
+    fn rank_questions_before_slicing_and_keep_duplicates_out() {
+        let rows: Vec<_> = (0..120)
+            .map(|id| Candidate {
+                id,
+                url: format!("https://docs.test/topic{id}#intro"),
+            })
+            .collect();
+        let mut dense = rows.clone();
+        dense.reverse();
+        let short = rank_question("resume workflow", None, &rows[..POOL], &dense[..POOL]);
+        let long = rank_question("resume workflow", None, &rows, &dense);
+        assert_eq!(short, long[..short.len()]);
+        assert_eq!(
+            long.iter()
+                .map(Candidate::key)
+                .collect::<HashSet<_>>()
+                .len(),
+            120
+        );
+        assert_eq!(long.len(), 120);
+    }
+
+    #[test]
+    fn path_and_sibling_support_help_find_the_right_page() {
+        let rows = ["other#intro", "workflow#resume", "workflow#setup"]
+            .iter()
+            .enumerate()
+            .map(|(id, path)| Candidate {
+                id: id as i64,
+                url: format!("https://example.com/{path}"),
+            })
+            .collect::<Vec<_>>();
+        let ranked = rank_question("resume workflow", None, &rows, &[]);
+        assert_eq!(ranked[0], rows[1]);
+    }
 }

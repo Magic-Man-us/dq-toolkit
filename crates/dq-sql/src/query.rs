@@ -615,6 +615,7 @@ fn search_with(
             offset,
             output: Output::Preview,
         },
+        false,
     )
 }
 
@@ -628,6 +629,7 @@ fn search_window(
     conn: &Connection,
     request: Retrieval<'_>,
     window: Window,
+    rerank_docs: bool,
 ) -> rusqlite::Result<(Vec<SearchHit>, i64)> {
     if request.hierarchical {
         return hierarchy::search(conn, request, window);
@@ -657,11 +659,25 @@ fn search_window(
 
     let pool = POOL.max(offset.saturating_add(limit));
     let dense = vector_ids(conn, qv, site, kind, category, pool)?;
-    let (lexical, lex_total) = match match_expr(conn, query, site, kind, category)? {
-        Some((expr, total)) => (lexical_ids(conn, &expr, site, kind, category, pool)?, total),
-        None => (Vec::new(), 0),
+    // Keep explicit reranking on its original candidate set. In particular,
+    // never apply documentation priors to a general code search.
+    let docs = kind == Some("doc") || (kind.is_none() && site == Some("pydantic"));
+    let (fused, lex_total) = if docs && !rerank_docs && hierarchy::is_question(query) {
+        let focused = hierarchy::keywords(query);
+        let expr = fts_query_or(&focused);
+        let total = count_fts(conn, &expr, site, kind, category)?;
+        let lexical = lexical_ids(conn, &expr, site, kind, category, pool)?;
+        (
+            hierarchy::rank_question(&focused, site, &lexical, &dense),
+            total,
+        )
+    } else {
+        let (lexical, total) = match match_expr(conn, query, site, kind, category)? {
+            Some((expr, total)) => (lexical_ids(conn, &expr, site, kind, category, pool)?, total),
+            None => (Vec::new(), 0),
+        };
+        (rrf(&[(LEXICAL_WEIGHT, &lexical), (1.0, &dense)]), total)
     };
-    let fused = rrf(&[(LEXICAL_WEIGHT, &lexical), (1.0, &dense)]);
     let total = (fused.len() as i64).max(lex_total);
     let page: Vec<i64> = fused
         .into_iter()
@@ -728,6 +744,17 @@ fn nearest(
     category: Option<&str>,
     k: usize,
 ) -> rusqlite::Result<Vec<(i64, f64)>> {
+    // The union of the per-partition top k contains the global top k.
+    // Avoid materializing the row IDs of the entire documentation collection.
+    if site == Some("pydantic_all") && category.is_none() {
+        let mut hits = Vec::new();
+        for &repo in pydantic::docs::CURRENT_REPOS {
+            hits.extend(nearest(conn, blob, Some(repo), None, k)?);
+        }
+        hits.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        hits.truncate(k);
+        return Ok(hits);
+    }
     let k = k.clamp(1, 4096) as i64;
     let mut sql =
         String::from("SELECT rowid,distance FROM symbols_vec WHERE embedding MATCH ? AND k = ?");
@@ -1700,6 +1727,42 @@ mod tests {
                 .iter()
                 .all(|h| h.repo == "pydantic" && h.signature != "Settings"));
         }
+    }
+
+    #[test]
+    fn partition_merge_matches_current_docs_only() {
+        let (db, _) = index_vector_rows(&[
+            ("pydantic", "Examples", "sample", "ai"),
+            ("pydantic-ai-blog", "Article", "sample", "blog"),
+            ("pydantic-archive", "Old", "sample", "ai"),
+            ("other", "Outside", "sample", "ai"),
+        ]);
+        let got = nearest(
+            &db,
+            &crate::vectors::to_blob(&axis(1)),
+            Some("pydantic_all"),
+            None,
+            1,
+        )
+        .unwrap();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].0, 2);
+        let (hits, _) = search_with(
+            &db,
+            "How can I find a sample?",
+            Some(&axis(2)),
+            SearchMode::Hybrid,
+            Some("pydantic_all"),
+            Some("doc"),
+            None,
+            5,
+            0,
+        )
+        .unwrap();
+        assert_eq!(hits.len(), 2);
+        assert!(hits
+            .iter()
+            .all(|h| matches!(h.repo.as_str(), "pydantic" | "pydantic-ai-blog")));
     }
 
     #[test]

@@ -148,6 +148,15 @@ class OutputContracts(unittest.TestCase):
             for queries in ([], [""], ["x" * 513], ["x"] * 17):
                 self.assertFalse(scan.is_valid({"queries": queries}))
 
+    def test_reader_warmup_without_model(self) -> None:
+        """Warm startup keeps exact lookup usable on a lexical-only index."""
+        _, hit = self.invoke(
+            [("search_pydantic", {"query": "Widget"})],
+            DQ_MCP_PROFILE="reader",
+            DQ_MCP_WARM="1",
+        )
+        self.assertEqual(hit["structuredContent"]["results"][0]["url"], URL)
+
     def test_profiles(self) -> None:
         """Match nested outputs including omitted fields, warning notes and nulls."""
         for reader in (True, False):

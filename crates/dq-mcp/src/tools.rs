@@ -449,23 +449,44 @@ pub(super) fn reader_tool(name: &str) -> bool {
 /// Advertise only the tools and fields supported by the active profile.
 pub fn definitions() -> Vec<rmcp::model::Tool> {
     use crate::{input::*, output::*};
-    use rmcp::{handler::server::tool::schema_for_input, model::Tool};
+    use rmcp::{
+        handler::server::tool::schema_for_input,
+        model::{Tool, ToolAnnotations},
+    };
+
+    enum Effect {
+        LocalRead,
+        LiveFetch,
+        FeedbackUpsert,
+    }
+    use Effect::*;
 
     fn tool<T: schemars::JsonSchema + 'static>(
+        effect: Effect,
         name: &'static str,
         description: &'static str,
     ) -> Tool {
+        // Reads may maintain private cache entries or refresh hints, but only
+        // feedback replaces user data. Identical feedback is a no-op.
+        let write = matches!(effect, FeedbackUpsert);
+        let annotations = ToolAnnotations::new()
+            .read_only(!write)
+            .destructive(write)
+            .idempotent(true)
+            .open_world(matches!(effect, LiveFetch));
         Tool::new(
             name,
             description,
             schema_for_input::<T>().expect("object tool input"),
         )
+        .with_annotations(annotations)
     }
 
     let reader = reader_mode();
     let mut tools = Vec::new();
     tools.push(
         tool::<ScanPydantic>(
+            LocalRead,
             "scan_pydantic",
             "Check several Pydantic names, topics or section URLs in one local snapshot. checks \
             follows input order. hit is a zero-based index into deduplicated results. fast \
@@ -478,6 +499,7 @@ pub fn definitions() -> Vec<rmcp::model::Tool> {
     );
     tools.push(
         tool::<SearchPydantic>(
+            LocalRead,
             "search_pydantic",
             "Look up Pydantic AI, Graph, Harness and related docs offline. Pass a symbol or \
             question, docs/ to browse the tree, a returned branch path ending in / to descend, \
@@ -492,34 +514,40 @@ pub fn definitions() -> Vec<rmcp::model::Tool> {
     );
     if !reader {
         tools.push(tool::<ScanIndex>(
+            LocalRead,
             "scan_index",
             "Batch local code and docs searches. checks follows query order. Its hit indexes the \
             deduplicated results array from zero. miss means no result, omitted means the byte \
             budget was exhausted. Resolve selected IDs for evidence.",
         ));
         tools.push(tool::<ResolveRecords>(
+            LocalRead,
             "resolve_records",
             "Fetch current indexed text by ID. Check status, revision and truncation before using \
             a record as evidence.",
         ));
         tools.push(tool::<GetCitations>(
+            LocalRead,
             "get_citations",
             "Resolve record IDs into citations without fetching record bodies. Check the revision \
             against your evidence.",
         ));
         tools.push(tool::<AnnotateRecords>(
+            FeedbackUpsert,
             "annotate_records",
             "Save local task-specific feedback after checking records. Use their exact IDs and \
             revisions. Rate usefulness from 1 (low) to 5 (high). Reserve verified for evidence \
             you tested. Never put sensitive information in labels.",
         ));
         tools.push(tool::<RecallRecords>(
+            LocalRead,
             "recall_records",
             "Find local annotations by task, tag or alias. Verify current source text before \
             relying on a saved annotation.",
         ));
     }
     let search = tool::<SearchIndex>(
+        LocalRead,
         "search_index",
         "Search indexed symbols and docs. Use task to apply matching local feedback. Results \
             include id and revision for citations and annotation. mode='hybrid' (default) fuses \
@@ -542,6 +570,7 @@ pub fn definitions() -> Vec<rmcp::model::Tool> {
         search
     });
     let get_record = tool::<GetRecord>(
+        LocalRead,
         "get_record",
         "Fetch the complete body of a record by its exact url (from a search hit).",
     );
@@ -552,6 +581,7 @@ pub fn definitions() -> Vec<rmcp::model::Tool> {
     });
     tools.push(
         tool::<FetchDocPage>(
+            LiveFetch,
             "fetch_doc_page",
             "Live-fetch the current text of a doc page, but ONLY a url that is already a record \
             in the index (an indexed doc-set page). Use to refresh a record whose stored body is \
@@ -563,6 +593,7 @@ pub fn definitions() -> Vec<rmcp::model::Tool> {
     );
     tools.push(
         tool::<GotoDefinition>(
+            LocalRead,
             "goto_definition",
             "Go to a symbol's definition(s) by exact name.",
         )
@@ -570,6 +601,7 @@ pub fn definitions() -> Vec<rmcp::model::Tool> {
     );
     tools.push(
         tool::<FindReferences>(
+            LocalRead,
             "find_references",
             "Find exact symbol references, optionally scoped to one repo. With limit, truncated \
             indicates more results. context=true reads only returned source lines.",
@@ -577,6 +609,7 @@ pub fn definitions() -> Vec<rmcp::model::Tool> {
         .with_output_schema::<References>(),
     );
     let explore_symbol = tool::<ExploreSymbol>(
+        LocalRead,
         "explore_symbol",
         "Trace a symbol in one call: its definition(s) with full body (kind preserved) plus \
             references (what goto_definition + get_record-per-def + find_references would give). \
@@ -591,6 +624,7 @@ pub fn definitions() -> Vec<rmcp::model::Tool> {
         explore_symbol.with_output_schema::<Explore<FullRecord>>()
     });
     let get_records = tool::<GetRecords>(
+        LocalRead,
         "get_records",
         "Fetch the complete bodies of several records by url in one call; returns one results \
             envelope with every fetched record. max_chars caps each body (longer bodies \
@@ -603,6 +637,7 @@ pub fn definitions() -> Vec<rmcp::model::Tool> {
     });
     tools.push(
         tool::<GrepSource>(
+            LocalRead,
             "grep_source",
             "Regex search over raw source text (literal patterns, not indexed symbols); lang and \
             site narrow the scope. For symbol or full-text lookup use search_index instead.",
@@ -611,6 +646,7 @@ pub fn definitions() -> Vec<rmcp::model::Tool> {
     );
     tools.push(
         tool::<AstQuery>(
+            LocalRead,
             "ast_query",
             "Tree-sitter structural search over raw source. lang is required \
             (python|rust|typescript|javascript|go).",
@@ -619,12 +655,14 @@ pub fn definitions() -> Vec<rmcp::model::Tool> {
     );
     tools.push(
         tool::<Empty>(
+            LocalRead,
             "list_repos",
             "List indexed code repos with their symbol counts.",
         )
         .with_output_schema::<Rows<RepoInfo>>(),
     );
     let list_sources = tool::<ListSources>(
+        LocalRead,
         "list_sources",
         "List indexed sources. kind='doc' lists doc sets, 'code' lists repos; omit for all.",
     );
@@ -635,6 +673,7 @@ pub fn definitions() -> Vec<rmcp::model::Tool> {
     });
     tools.push(
         tool::<Empty>(
+            LocalRead,
             "inspect_schema",
             "Inspect the dq store: tables, views, and their columns.",
         )

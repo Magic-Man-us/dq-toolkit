@@ -54,11 +54,11 @@ Search and citation lookup use local records. A live `fetch_doc_page` call conta
 
 ## Protecting the index during updates
 
-Use `dq-sql rebuild --docs-only` to reload the manifest without scanning the clone cache. The plugin uses this path on startup. In builds from this checkout, standalone refresh checks each collection against its JSONL files. Unchanged collections keep their row IDs, search entries and vectors. A missing or unreadable required file rolls back the documentation update. A set marked `optional_until_ingested = true` can be absent on first install. This covers the Pydantic blog, which arrives through refresh.
+Use `dq-sql rebuild --docs-only` to reload the manifest without scanning the clone cache. The plugin uses this path on startup. Starting in RC5, standalone refresh checks each collection against its JSONL files. Unchanged collections keep their row IDs, search entries and vectors. A missing or unreadable required file rolls back the documentation update. A set marked `optional_until_ingested = true` can be absent on first install. This covers the Pydantic blog, which arrives through refresh.
 
 The first refresh compares matching legacy local collections with their indexed rows and records the canonical documentation root and input digests in `sources.content_sha`. Use a stable `--docs-root`. A later removal from that manifest prunes only collections with its ownership stamp. Legacy collections omitted on the first pass, other roots, replicas, and sources with management metadata or an existing `sync/<name>/journal.db` stay in place.
 
-Use the [configured worker](managed.md#optional-journal-worker) for journaled collections. Standalone rebuild cannot reconstruct checkpoints from JSONL. Older binaries, including the published 0.2.0rc4 preview, replace all documentation during standalone rebuilds. Keep them away from a managed index.
+Use the [configured worker](managed.md#optional-journal-worker) for journaled collections. Standalone rebuild cannot reconstruct checkpoints from JSONL. Older binaries, including 0.2.0rc4, replace all documentation during standalone rebuilds. Keep them away from a managed index.
 
 A cache scan prunes only missing committed clones under the scanned root. A missing cache directory leaves the index alone. Give each working tree and doc set a distinct name. Indexing a different source under an existing name returns an error.
 

@@ -8,7 +8,7 @@ Use Python 3.10 or newer on Linux x86-64 or ARM64. Start in a project directory.
 
 ```bash
 uv venv --python 3.12
-uv pip install 'dq-toolkit[sdk]==0.2.0rc4'
+uv pip install 'dq-toolkit[sdk]==0.2.0rc5'
 source .venv/bin/activate
 ```
 

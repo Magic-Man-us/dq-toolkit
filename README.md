@@ -15,13 +15,13 @@ Search local code and documentation from a terminal, Python or an MCP client. DQ
 
 ## Quickstart
 
-Install the [published preview](https://pypi.org/project/dq-toolkit/0.2.0rc4/) with [uv](https://docs.astral.sh/uv/). It includes native commands and 21 documentation sets. You need Python 3.10 or newer. RC4 provides Linux wheels for x86-64 and ARM64.
+Install the [published preview](https://pypi.org/project/dq-toolkit/0.2.0rc5/) with [uv](https://docs.astral.sh/uv/). It includes native commands and 21 documentation sets. You need Python 3.10 or newer. RC5 provides Linux wheels for x86-64 and ARM64.
 
 ```bash
-uv tool install dq-toolkit==0.2.0rc4
+uv tool install dq-toolkit==0.2.0rc5
 ```
 
-**Already using DQ?** The published 0.2.0rc4 preview replaces all documentation during standalone rebuilds. See [source builds and managed indexes](guides/index.md#protecting-the-index-during-updates). For an isolated trial, run `export XDG_DATA_HOME="$(mktemp -d)"` first and keep using the same shell.
+**Already using DQ?** RC5 preserves journaled collections and refreshes changed standalone documentation. RC4 and earlier replace all documentation during standalone rebuilds. See [source builds and managed indexes](guides/index.md#protecting-the-index-during-updates). For an isolated trial, run `export XDG_DATA_HOME="$(mktemp -d)"` first and keep using the same shell.
 
 From an empty directory, build the index and find the Pydantic reference for `model_validate`.
 
@@ -47,7 +47,7 @@ claude plugin install dq-toolkit@dq-toolkit
 - **Compare several APIs.** Send up to 16 questions to `scan_index` and fetch citations for the useful matches. [MCP examples](guides/mcp.md)
 - **Inspect your index.** Run `dq-sql sources --kind doc` to list available documentation. [Storage and privacy](guides/index.md)
 
-For Python applications, install `dq-toolkit[sdk]==0.2.0rc4` in the project environment. See the [Python example](guides/python.md#run-a-search).
+For Python applications, install `dq-toolkit[sdk]==0.2.0rc5` in the project environment. See the [Python example](guides/python.md#run-a-search).
 
 ## License
 

@@ -4,13 +4,13 @@ Search indexed code and documentation with a local CLI and stdio MCP server. The
 
 ## Install the published preview
 
-Use Python 3.10 or newer with [uv](https://docs.astral.sh/uv/). Version `0.2.0rc4` provides Linux wheels for x86-64 and ARM64. The earlier `0.2.0rc1` macOS wheels include only the commands.
+Use Python 3.10 or newer with [uv](https://docs.astral.sh/uv/). Version `0.2.0rc5` provides Linux wheels for x86-64 and ARM64. The earlier `0.2.0rc1` macOS wheels include only the commands.
 
 ```bash
-uv tool install dq-toolkit==0.2.0rc4
+uv tool install dq-toolkit==0.2.0rc5
 ```
 
-Run the first rebuild in an empty directory. **Rebuilding replaces the documentation in the current index.** To isolate a trial, set `export XDG_DATA_HOME="$(mktemp -d)"` before running DQ.
+Run the first rebuild in an empty directory. RC5 refreshes changed standalone collections and preserves sync checkpoints. Avoid running older standalone rebuilds against managed indexes. To isolate a trial, set `export XDG_DATA_HOME="$(mktemp -d)"` before running DQ.
 
 ```bash
 dq-sql rebuild
@@ -32,11 +32,11 @@ Configure a stdio client to launch `dq-mcp` with no arguments and the same data 
 
 ## Python projects
 
-Install the [SDK](https://github.com/Magic-Man-us/dq-toolkit/blob/dq-toolkit--v0.2.0-rc.4/guides/python.md) in your project environment. Use the same data directory as the rebuild above.
+Install the [SDK](https://github.com/Magic-Man-us/dq-toolkit/blob/dq-toolkit--v0.2.0-rc.5/guides/python.md) in your project environment. Use the same data directory as the rebuild above.
 
 ```bash
 uv venv --python 3.12
-uv pip install 'dq-toolkit[sdk]==0.2.0rc4'
+uv pip install 'dq-toolkit[sdk]==0.2.0rc5'
 source .venv/bin/activate
 ```
 
@@ -48,4 +48,4 @@ for hit in page.results:
     print(hit.url)
 ```
 
-[Source repository](https://github.com/Magic-Man-us/dq-toolkit) · [RC4 source](https://github.com/Magic-Man-us/dq-toolkit/tree/dq-toolkit--v0.2.0-rc.4) · [Issues](https://github.com/Magic-Man-us/dq-toolkit/issues)
+[Source repository](https://github.com/Magic-Man-us/dq-toolkit) · [RC5 source](https://github.com/Magic-Man-us/dq-toolkit/tree/dq-toolkit--v0.2.0-rc.5) · [Issues](https://github.com/Magic-Man-us/dq-toolkit/issues)

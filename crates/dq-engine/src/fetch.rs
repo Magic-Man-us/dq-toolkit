@@ -103,7 +103,9 @@ fn url_is_safe(url: &reqwest::Url) -> Result<(), String> {
         "http" | "https" => {}
         other => return Err(format!("disallowed URL scheme '{other}': {url}")),
     }
-    let host = url.host_str().ok_or_else(|| format!("URL has no host: {url}"))?;
+    let host = url
+        .host_str()
+        .ok_or_else(|| format!("URL has no host: {url}"))?;
     let port = url.port_or_known_default().unwrap_or(443);
     let mut resolved = false;
     for addr in (host, port)
@@ -112,7 +114,10 @@ fn url_is_safe(url: &reqwest::Url) -> Result<(), String> {
     {
         resolved = true;
         if ip_is_blocked(addr.ip()) {
-            return Err(format!("blocked non-public address for {host}: {}", addr.ip()));
+            return Err(format!(
+                "blocked non-public address for {host}: {}",
+                addr.ip()
+            ));
         }
     }
     if !resolved {
@@ -148,7 +153,10 @@ pub fn read_capped(resp: reqwest::blocking::Response) -> Result<String, String> 
 /// Cheap structural sniff for an HTML payload served without a usable content-type.
 fn looks_like_html(body: &str) -> bool {
     let head = body.trim_start();
-    let head = head.get(..head.len().min(256)).unwrap_or(head).to_ascii_lowercase();
+    let head = head
+        .get(..head.len().min(256))
+        .unwrap_or(head)
+        .to_ascii_lowercase();
     head.contains("<!doctype html") || head.contains("<html")
 }
 

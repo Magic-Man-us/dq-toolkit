@@ -243,12 +243,7 @@ fn ingest_recipe(recipe: &IngestRecipe, set_name: &str, tmp: &Path) -> Result<us
             &recipe.exclude,
             recipe.url_style,
         )?,
-        "pkg" => pkg::run_pkg(
-            &recipe.location,
-            recipe.lang.as_deref(),
-            site,
-            base_url,
-        )?,
+        "pkg" => pkg::run_pkg(&recipe.location, recipe.lang.as_deref(), site, base_url)?,
         other => return Err(format!("unknown recipe kind '{other}'")),
     };
     // coverage gate: a re-ingest that loses content or ships dead links is refused,

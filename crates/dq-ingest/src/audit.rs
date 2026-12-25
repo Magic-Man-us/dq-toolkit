@@ -513,7 +513,10 @@ mod tests {
         assert!(a.passed(0.70), "one failure in eleven still passes");
         // Half the URLs failing must fail the floor, not pass on survivors.
         a.fetch_failures = 10;
-        assert!(!a.passed(0.70), "10 failures vs 10 pages drags coverage to ~50%");
+        assert!(
+            !a.passed(0.70),
+            "10 failures vs 10 pages drags coverage to ~50%"
+        );
         assert!(a.summary().contains("fetch-failures 10"));
     }
 

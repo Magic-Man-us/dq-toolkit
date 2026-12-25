@@ -351,7 +351,9 @@ fn ensure_unique_urls(records: Vec<DocRecord>) -> Vec<DocRecord> {
 /// callers that manage their own output (the refresh path). `dedup_and_write` applies
 /// the same steps.
 pub(crate) fn normalize_and_dedup(records: Vec<DocRecord>) -> Vec<DocRecord> {
-    ensure_unique_urls(cap_oversized(dedup_content(dedup(normalize_records(records)))))
+    ensure_unique_urls(cap_oversized(dedup_content(dedup(normalize_records(
+        records,
+    )))))
 }
 
 /// Normalize, dedup, cap oversized, and write; log if records were dropped/split.

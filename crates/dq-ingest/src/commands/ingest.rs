@@ -88,7 +88,9 @@ const MAX_DOC_URLS: usize = 20_000;
 fn published_markdown<'a>(url: &str, body: &'a str) -> &'a str {
     if url.starts_with("https://pydantic.dev/docs/") {
         if let Some((header, page)) = body.split_once("\n---\n") {
-            if header.starts_with("> ## Documentation Index") && header.contains("## Querying This Documentation") {
+            if header.starts_with("> ## Documentation Index")
+                && header.contains("## Querying This Documentation")
+            {
                 return page.trim_start();
             }
         }
@@ -149,7 +151,10 @@ pub(crate) fn run_url(
                     if i >= n {
                         break;
                     }
-                    if tx.send((i, crate::source::fetch_url(&doc_urls[i]))).is_err() {
+                    if tx
+                        .send((i, crate::source::fetch_url(&doc_urls[i])))
+                        .is_err()
+                    {
                         break;
                     }
                 });
@@ -165,7 +170,10 @@ pub(crate) fn run_url(
                 let raw_page = page_name_from_url(url, base_url);
                 // url-ingest strips the extension; for `clean` also drop a trailing /index.
                 let page_name = match style {
-                    UrlStyle::Clean => raw_page.strip_suffix("/index").unwrap_or(&raw_page).to_string(),
+                    UrlStyle::Clean => raw_page
+                        .strip_suffix("/index")
+                        .unwrap_or(&raw_page)
+                        .to_string(),
                     _ => raw_page,
                 };
                 match body {
@@ -176,8 +184,13 @@ pub(crate) fn run_url(
                         } else {
                             base_url
                         };
-                        let records =
-                            crate::parsers::parse_file(content, ext, &page_name, site, resolved_base);
+                        let records = crate::parsers::parse_file(
+                            content,
+                            ext,
+                            &page_name,
+                            site,
+                            resolved_base,
+                        );
                         page_cov[i] = Some(audit_page(&page_name, content, &records));
                         buckets[i] = records;
                         // `content` (the raw body) is dropped here, before the next is pulled.
@@ -567,7 +580,10 @@ pub(crate) fn ingest_files(
             .map(|m| m.len() > MAX_DOC_FILE_BYTES)
             .unwrap_or(false)
         {
-            eprintln!("FAIL: {} exceeds {MAX_DOC_FILE_BYTES}-byte cap — skipped", page_name);
+            eprintln!(
+                "FAIL: {} exceeds {MAX_DOC_FILE_BYTES}-byte cap — skipped",
+                page_name
+            );
             continue;
         }
         match std::fs::read_to_string(file_path) {
@@ -623,9 +639,15 @@ mod tests {
             super::published_markdown("https://pydantic.dev/docs/ai/tools/index.md", body),
             "# Guide\n\n---\nMore"
         );
-        assert_eq!(super::published_markdown("https://example.org/a.md", body), body);
+        assert_eq!(
+            super::published_markdown("https://example.org/a.md", body),
+            body
+        );
         let plain = "# Guide\n\n---\nMore";
-        assert_eq!(super::published_markdown("https://pydantic.dev/docs/ai/a.md", plain), plain);
+        assert_eq!(
+            super::published_markdown("https://pydantic.dev/docs/ai/a.md", plain),
+            plain
+        );
     }
 
     #[test]

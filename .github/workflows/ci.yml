@@ -41,14 +41,14 @@ jobs:
           python3 -m unittest discover -s tests -p test_doc_routes.py
       - name: Decisions benchmark contract (offline)
         run: python3 -m unittest discover -s scripts -p test_decisions_bench.py
+      - name: setup uv
+        uses: astral-sh/setup-uv@v7
       - name: fresh plugin install loads and embeds the docs
-        run: DQ_VERIFY_QUALITY=1 DQ_VERIFY_RELIABILITY=1 scripts/test-fresh-install.sh target/debug
+        run: DQ_VERIFY_QUALITY=1 DQ_VERIFY_RELIABILITY=1 DQ_VERIFY_EVALS=1 scripts/test-fresh-install.sh target/debug
       - name: agent standard is in sync
         run: python3 scripts/sync_agent_standard.py --check
       - name: agent prompts teach every dq-mcp tool
         run: scripts/check_agent_tools.sh
-      - name: setup uv
-        uses: astral-sh/setup-uv@v7
       - name: Validate MCP output schemas in both profiles
         run: uv run --script tests/test_mcp_output.py
       - name: Documentation links and anchors resolve

@@ -21,15 +21,28 @@ PINS = {
 }
 
 
-def questions() -> list[dict]:
+def questions(suite: str | None = None) -> list[dict]:
     """Validate the public inputs before initializing any provider."""
     rows = []
-    for name, digest in PINS.items():
+    for name in PINS if suite is None else [suite]:
+        digest = PINS[name]
         raw = (ROOT / "eval" / f"pydantic_{name}.json").read_bytes()
         if hashlib.sha256(raw).hexdigest() != digest:
             raise ValueError("Unreviewed evaluation questions")
         rows.extend(json.loads(raw)["queries"])
     return rows
+
+
+KEYS = ("GOOGLE_API_KEY", "GEMINI_API_KEY")
+
+
+def reader_environment(home: Path) -> dict:
+    """Keep optional model credentials outside the local DQ subprocess."""
+    env = environment(home.resolve())
+    env["DQ_MCP_PROFILE"] = "reader"
+    for name in KEYS:
+        env.pop(name, None)
+    return env
 
 
 def google_router() -> Callable[[str], str]:
@@ -98,16 +111,12 @@ def main() -> None:
     parser.add_argument("--send", action="store_true")
     args = parser.parse_args()
     rows = questions()[: args.limit]
-    env = environment(args.data_home.resolve())
-    env["DQ_MCP_PROFILE"] = "reader"
-    keys = ("GOOGLE_API_KEY", "GEMINI_API_KEY")
-    for name in keys:
-        env.pop(name, None)
+    env = reader_environment(args.data_home)
     with session(args.bin, env) as (call, _):
         call("search_pydantic", query="documentation overview", mode="hybrid")
         print("local", measure(call, rows, lambda _: "all"), flush=True)
         if args.send:
-            if not any(os.getenv(name) for name in keys):
+            if not any(os.getenv(name) for name in KEYS):
                 parser.error("Set GOOGLE_API_KEY for the paid comparison")
             print("google", measure(call, rows, google_router()))
 

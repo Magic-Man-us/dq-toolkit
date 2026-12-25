@@ -49,6 +49,30 @@ Regenerate: `python3 scripts/bench.py --iters 2000 --json` and
 
 ## Document routing
 
+[Pydantic Evals](https://pydantic.dev/docs/ai/evals/evals/) runs the actual
+MCP reader with 30 intent questions, 18 holdout questions and 636 identifier
+lookups. The task sees only the query text. Evaluators check complete section
+URLs including fragments at ranks 1, 5 and 10. No API key is needed.
+
+```bash
+uv run --script tests/eval_doc_routes.py --data-home "$work/data" --misses
+```
+
+Use `--misses` to inspect expected and returned URLs for top-five misses.
+CI runs `--check` on a fresh installation of the bundled docs. This checks
+each group separately against the following minimum hit counts.
+
+| Fixture | First | First five | First ten |
+|---|---:|---:|---:|
+| Intents | 4 | 13 | 16 |
+| Holdout | 6 | 13 | 16 |
+| Identifiers | 606 | 629 | 634 |
+
+These floors are specific to the bundled index. A different mix of sources
+can change rank even with the same model and questions.
+
+### Optional Google comparison
+
 Run the 48 pinned public questions against a disposable data directory with
 the Pydantic documents and matching cached embeddings. Build the release
 binaries first. This command measures warm, end-to-end stdio searches with ten

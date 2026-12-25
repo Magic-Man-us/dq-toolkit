@@ -112,6 +112,12 @@ if [ "${DQ_VERIFY_QUALITY:-0}" = 1 ]; then
   pass "retrieval quality on all public suites"
 fi
 
+if [ "${DQ_VERIFY_EVALS:-0}" = 1 ]; then
+  uv run --script "$REPO/tests/eval_doc_routes.py" --bin "$T/data/bin" \
+    --data-home "$XDG_DATA_HOME" --check || fail "Pydantic Evals section scores"
+  pass "Pydantic Evals section scores"
+fi
+
 # Next session, nothing changed: no reload.
 out="$(DQ_DOCS_FOREGROUND=1 "$S/doc-load-bg.sh")" || fail "second doc-load-bg.sh"
 [ -z "$out" ] || fail "unchanged docs were reloaded: $out"

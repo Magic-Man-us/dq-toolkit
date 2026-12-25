@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
-fn initialize(input: &mut impl Write, output: &mut impl BufRead) {
+fn initialize(input: &mut impl Write, output: &mut impl BufRead, reader: bool) {
     let request = json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{
         "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}
     }});
@@ -17,6 +17,43 @@ fn initialize(input: &mut impl Write, output: &mut impl BufRead) {
     assert!(reply["result"]["capabilities"]["resources"].is_object());
     let ready = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
     writeln!(input, "{ready}").unwrap();
+
+    let list = json!({"jsonrpc":"2.0","id":"catalog","method":"tools/list"});
+    writeln!(input, "{list}").unwrap();
+    line.clear();
+    output.read_line(&mut line).unwrap();
+    let reply: Value = serde_json::from_str(&line).unwrap();
+    let tools = reply["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), if reader { 14 } else { 19 });
+    let mut writes = Vec::new();
+    let mut open = Vec::new();
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        let hints = &tool["annotations"];
+        assert_eq!(hints["readOnlyHint"], name != "annotate_records", "{name}");
+        assert_eq!(
+            hints["destructiveHint"],
+            name == "annotate_records",
+            "{name}"
+        );
+        assert_eq!(hints["idempotentHint"], true, "{name}");
+        assert_eq!(hints["openWorldHint"], name == "fetch_doc_page", "{name}");
+        if hints["readOnlyHint"] == false {
+            writes.push(name);
+        }
+        if hints["openWorldHint"] == true {
+            open.push(name);
+        }
+    }
+    assert_eq!(
+        writes,
+        if reader {
+            vec![]
+        } else {
+            vec!["annotate_records"]
+        }
+    );
+    assert_eq!(open, ["fetch_doc_page"]);
 }
 
 #[test]
@@ -35,7 +72,7 @@ fn stdio_reads_commits_and_recovers_from_errors_without_a_cli_binary() {
     {
         let mut input = server.stdin.take().unwrap();
         let mut output = BufReader::new(server.stdout.take().unwrap());
-        initialize(&mut input, &mut output);
+        initialize(&mut input, &mut output, true);
         let mut id = 0;
         let last_hit = std::cell::Cell::new(false);
         let mut call = |name: &str, args: Value| {
@@ -185,7 +222,7 @@ fn standalone_batch_keeps_feedback_locators_for_repeated_urls() {
     }});
     let mut input = server.stdin.take().unwrap();
     let mut output = BufReader::new(server.stdout.take().unwrap());
-    initialize(&mut input, &mut output);
+    initialize(&mut input, &mut output, false);
     writeln!(input, "{request}").unwrap();
     let mut line = String::new();
     output.read_line(&mut line).unwrap();

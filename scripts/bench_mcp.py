@@ -17,12 +17,13 @@ import math
 import os
 from pathlib import Path
 import random
-import select
 import sqlite3
 import statistics
 import subprocess
 import tempfile
 import time
+
+from mcp_stdio import connect
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,28 +43,7 @@ def environment(home: Path) -> dict:
 @contextlib.contextmanager
 def session(binaries: Path, env: dict):
     """Yield a synchronous tools/call client and process-to-initialize latency."""
-    start = time.perf_counter()
-    with subprocess.Popen(
-        [binaries / "dq-mcp"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE
-    ) as proc:
-        seq = 0
-
-        def rpc(method, params):
-            nonlocal seq
-            seq += 1
-            message = dict(jsonrpc="2.0", id=seq, method=method, params=params)
-            proc.stdin.write(json.dumps(message).encode() + b"\n")
-            proc.stdin.flush()
-            if not select.select([proc.stdout], [], [], 60)[0]:
-                raise TimeoutError(f"MCP timed out during {method}")
-            response = json.loads(proc.stdout.readline())
-            if (
-                response.get("jsonrpc") != "2.0"
-                or response.get("id") != seq
-                or "result" not in response
-            ):
-                raise RuntimeError(f"Invalid MCP response to {method}")
-            return response["result"]
+    with connect(binaries / "dq-mcp", env) as (rpc, _, init_ms):
 
         def call(name, **arguments):
             reply = rpc("tools/call", dict(name=name, arguments=arguments))
@@ -72,28 +52,7 @@ def session(binaries: Path, env: dict):
                 raise RuntimeError(text)
             return json.loads(text)
 
-        try:
-            rpc(
-                "initialize",
-                dict(
-                    protocolVersion="2024-11-05",
-                    capabilities={},
-                    clientInfo=dict(name="dq-bench", version="1"),
-                ),
-            )
-            init_ms = (time.perf_counter() - start) * 1000
-            proc.stdin.write(
-                b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
-            )
-            proc.stdin.flush()
-            yield call, init_ms
-        finally:
-            proc.stdin.close()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                raise
+        yield call, init_ms
 
 
 def rank(results, relevant, *, exact_page=False):

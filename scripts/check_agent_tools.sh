@@ -18,7 +18,7 @@ done
 command -v jq >/dev/null 2>&1 || { echo "jq is required"; exit 1; }
 
 # The live tool surface, straight from the server.
-names=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | "$bin" | jq -r '.result.tools[].name')
+names=$(python3 "$root/scripts/mcp_stdio.py" "$bin" tools/list '{}' | jq -r '.tools[].name')
 [ -n "$names" ] || { echo "tools/list returned no tools"; exit 1; }
 
 fail=0

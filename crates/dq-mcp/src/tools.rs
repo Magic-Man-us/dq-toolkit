@@ -421,30 +421,12 @@ pub fn call(name: &str, args: &Value) -> Result<Value, EngineError> {
     }
 }
 
-/// The `tools/list` payload: every tool's name, description, and input schema.
-pub fn definitions() -> Value {
-    let mut tools = all_definitions();
-    if reader_mode() {
-        let items = tools.as_array_mut().unwrap();
-        items.retain(|t| t["name"].as_str().is_some_and(reader_tool));
-        for tool in items {
-            if tool["name"] == "search_index" {
-                let props = tool["inputSchema"]["properties"].as_object_mut().unwrap();
-                for key in ["task", "hierarchical", "rerank"] {
-                    props.remove(key);
-                }
-            }
-        }
-    }
-    tools
-}
-
 /// Deployments may explicitly select the catalog reader without feedback tools.
 pub fn reader_mode() -> bool {
     std::env::var_os("DQ_MCP_PROFILE").is_some_and(|v| v == "reader")
 }
 
-fn reader_tool(name: &str) -> bool {
+pub(super) fn reader_tool(name: &str) -> bool {
     matches!(
         name,
         "search_index"
@@ -464,253 +446,201 @@ fn reader_tool(name: &str) -> bool {
     )
 }
 
-fn all_definitions() -> Value {
-    let hierarchical = || json!({"type":"boolean","default":false,"description":"Experimental documentation-only page and section retrieval for prose questions. Returns a bounded candidate set."});
-    let rerank = || json!({"type":"boolean","default":false,"description":"Experimental local ranking of the first 20 documentation candidates by heading, page and links."});
-    let optional_site = || json!({ "type": "string", "description": "Limit to one repo/doc set" });
-    let slug = || json!({ "type":"string","pattern":"^[a-z0-9][a-z0-9_-]{0,63}$" });
-    let record_id = || json!({ "type":"string","pattern":"^dq_[0-9a-f]{32}$" });
-    let ids = || json!({ "type":"array","items":record_id(),"minItems":1,"maxItems":16 });
-    let pydantic_scope = || json!({"type":"string","enum":["all","ai","blog","graph","harness","validation","settings","logfire","jiter","monty","httpx2","dev","archive"],"default":"all","description":"Current docs by default. AI includes Graph, Harness and blog articles. Use blog for all Pydantic articles. Graph covers its guides and API. Harness covers its guides. Dev and archive are opt-in."});
-    json!([
-        {
-            "name": "scan_pydantic",
-            "description":"Check several Pydantic names, topics or section URLs in one local snapshot. checks follows input order. hit is a zero-based index into deduplicated results. fast misses mean no direct match. auto also tries hybrid search, which can suggest unrelated results. omitted means budget exhausted. follow expands one fresh graph target per result breadth-first. Batch selected URLs with get_records for full evidence.",
-            "inputSchema":{
-                "type":"object","additionalProperties":false,"required":["queries"],
-                "properties":{
-                    "queries":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string","minLength":1,"maxLength":512}},
-                    "scope":pydantic_scope(),
-                    "mode":{"type":"string","enum":["fast","auto"],"default":"fast"},
-                    "follow":{"type":"integer","minimum":0,"maximum":4,"default":0,"description":"Maximum graph expansions for the whole batch. from indexes the parent result."},
-                    "max_bytes":{"type":"integer","minimum":1024,"maximum":16384,"default":4096,"description":"Maximum UTF-8 bytes in the returned JSON text."}
-                }
-            }
-        },
-        {
-            "name": "search_pydantic",
-            "description": "Look up Pydantic AI, Graph, Harness and related docs offline. Pass a symbol or question, docs/ to browse the tree, a returned branch path ending in / to descend, or a section URL to open it. Auto tries topic paths, exact headings, qualified API paths, then hybrid search. Results give real section-relative lines and next_url. Set related=5 to predict useful next sections from the first hit. Follow graph.suggestions URLs to traverse relationships. Batch missing sections with get_records. Branch counts include descendants. total counts matching sections at this level for browsing.",
-            "inputSchema": {
-                "type":"object",
-                "additionalProperties":false,
-                "properties":{
-                    "query":{"type":"string","minLength":1,"maxLength":2048},
-                    "scope":pydantic_scope(),
-                    "mode":{"type":"string","enum":["auto","exact","hybrid","lexical","vector"],"default":"auto","description":"Use auto for paths and URLs. Exact returns no semantic guesses."},
-                    "limit":{"type":"integer","minimum":1,"maximum":20,"default":5},
-                    "related":{"type":"integer","minimum":0,"maximum":12,"default":0,"description":"Rank connections for the first result in this scope. related_to and suggested_by are inferred. via lists supporting neighbor URLs."},
-                    "offset":{"type":"integer","minimum":0,"maximum":4000,"default":0}
-                },
-                "required":["query"]
-            }
-        },
-        {
-            "name": "scan_index",
-            "description": "Batch local code and docs searches. checks follows query order. Its hit indexes the deduplicated results array from zero. miss means no result, omitted means the byte budget was exhausted. Resolve selected IDs for evidence.",
-            "inputSchema": {
-                "type":"object", "additionalProperties":false, "required":["queries"],
-                "properties":{
-                    "queries":{"type":"array","minItems":1,"maxItems":16,"items":{"type":"string","minLength":1,"maxLength":512}},
-                    "kind":{"type":"string","enum":["code","doc"]},
-                    "site":{"type":"string","minLength":1,"maxLength":512,"pattern":r"\S"},
-                    "mode":{"type":"string","enum":["lexical","hybrid","vector"],"default":"lexical"},
-                    "task":slug(),
-                    "rerank":rerank(),
-                    "hierarchical":hierarchical(),
-                    "max_bytes":{"type":"integer","minimum":1024,"maximum":16384,"default":4096}
-                }
-            }
-        },
-        {
-            "name":"resolve_records",
-            "description":"Fetch current indexed text by ID. Check status, revision and truncation before using a record as evidence.",
-            "inputSchema":{
-                "type":"object","additionalProperties":false,"required":["ids"],
-                "properties":{
-                    "ids":ids(),
-                    "max_chars":{"type":"integer","minimum":1,"maximum":100000,"default":4000}
-                }
-            }
-        },
-        {
-            "name":"get_citations",
-            "description":"Resolve record IDs into citations without fetching record bodies. Check the revision against your evidence.",
-            "inputSchema":{
-                "type":"object","additionalProperties":false,"required":["ids"],
-                "properties":{
-                    "ids":ids(),
-                    "format":{"type":"string","enum":["markdown","json"],"default":"markdown"}
-                }
-            }
-        },
-        {
-            "name":"annotate_records",
-            "description":"Save local task-specific feedback after checking records. Use their exact IDs and revisions. Rate usefulness from 1 (low) to 5 (high). Reserve verified for evidence you tested. Never put sensitive information in labels.",
-            "annotations":{"readOnlyHint":false,"openWorldHint":false},
-            "inputSchema":{
-                "type":"object","additionalProperties":false,"required":["task","records"],
-                "properties":{
-                    "task":slug(),
-                    "records":{"type":"array","minItems":1,"maxItems":16,"items":{
-                        "type":"object","additionalProperties":false,"required":["id","revision","usefulness","outcome"],
-                        "properties":{
-                            "id":record_id(),
-                            "revision":{"type":"string","pattern":"^[0-9a-f]{32}$"},
-                            "usefulness":{"type":"integer","minimum":1,"maximum":5},
-                            "outcome":{"type":"string","enum":["verified","supporting","unhelpful","obsolete"]},
-                            "tags":{"type":"array","items":slug(),"maxItems":8},
-                            "alias":slug()
-                        }
-                    }}
-                }
-            }
-        },
-        {
-            "name":"recall_records",
-            "description":"Find local annotations by task, tag or alias. Verify current source text before relying on a saved annotation.",
-            "inputSchema":{
-                "type":"object","additionalProperties":false,
-                "anyOf":[{"required":["task"]},{"required":["tag"]},{"required":["alias"]}],
-                "properties":{
-                    "task":slug(),"tag":slug(),"alias":slug(),
-                    "limit":{"type":"integer","minimum":1,"maximum":50}
-                }
-            }
-        },
-        {
-            "name": "search_index",
-            "description": "Search indexed symbols and docs. Use task to apply matching local feedback. Results include id and revision for citations and annotation. mode='hybrid' (default) fuses BM25 with semantic vector search over doc records, so a paraphrase finds the page that names it differently; 'lexical' is BM25 only (exact names and identifiers); 'vector' is semantic only. Code symbols are always matched lexically, and every mode falls back to lexical when no vectors are stored; the result's `mode` says which ran. kind='code'|'doc' scopes; site filters to one repo/doc set; category filters docs by llms.txt section. limit/offset paginate (offset skips leading matches); `total` counts all lexical matches or estimates the pool size for vector and hybrid modes. Pass full=true to get each truncated hit's complete `body` inline (no follow-up `get_record`); otherwise, if a hit's `truncated` is true, call `get_record` with its url. With full=true, max_chars caps each fetched body (capped hits keep truncated=true).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "query": { "type": "string", "minLength": 1, "description": "Full-text query" },
-                    "site": optional_site(),
-                    "task": slug(),
-                    "rerank":rerank(),
-                    "hierarchical":hierarchical(),
-                    "kind": { "type": "string", "enum": ["code", "doc"], "description": "Scope to code symbols or doc records" },
-                    "category": { "type": "string", "description": "llms.txt section grouping (docs only)" },
-                    "mode": { "type": "string", "enum": ["hybrid", "lexical", "vector"], "default": "hybrid", "description": "Ranking: BM25 + vectors fused, BM25 only, or vectors only" },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 50, "default": 5, "description": "Max results" },
-                    "offset": { "type": "integer", "minimum": 0, "default": 0, "description": "Leading matches to skip (page start)" },
-                    "full": { "type": "boolean", "default": false, "description": "Resolve each truncated hit's full body inline in the same search" },
-                    "max_chars": { "type": "integer", "minimum": 1, "description": "With full=true, cap each hydrated body to this many chars" }
-                },
-                "required": ["query"]
-            }
-        },
-        {
-            "name": "get_record",
-            "description": "Fetch the complete body of a record by its exact url (from a search hit).",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "url": { "type": "string", "minLength": 1, "description": "Resolvable record URL / file#Lstart-Lend handle" } },
-                "required": ["url"]
-            }
-        },
-        {
-            "name": "fetch_doc_page",
-            "description": "Live-fetch the current text of a doc page, but ONLY a url that is already a record in the index (an indexed doc-set page). Use to refresh a record whose stored body is truncated or stale; the live page is cleaned to text. Refuses any url that is not an indexed doc record and any non-public/internal address. Not for discovering new pages: pass a url taken verbatim from a search_index/get_record hit.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "url": { "type": "string", "minLength": 1, "description": "Exact doc-record url (from a search/get hit) to re-fetch live" } },
-                "required": ["url"]
-            }
-        },
-        {
-            "name": "goto_definition",
-            "description": "Go to a symbol's definition(s) by exact name.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "name": { "type": "string", "minLength": 1, "description": "Exact symbol name" } },
-                "required": ["name"]
-            }
-        },
-        {
-            "name": "find_references",
-            "description": "Find exact symbol references, optionally scoped to one repo. With limit, truncated indicates more results. context=true reads only returned source lines.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "name": { "type": "string", "minLength": 1, "description": "Exact symbol name" },
-                    "site": optional_site(),
-                    "limit": { "type": "integer", "minimum": 1, "maximum": u32::MAX, "description": "Maximum references to return. Omit for all." },
-                    "context": { "type": "boolean", "default": false, "description": "Read each call-site's source line into `text`" }
-                },
-                "required": ["name"]
-            }
-        },
-        {
-            "name": "explore_symbol",
-            "description": "Trace a symbol in one call: its definition(s) with full body (kind preserved) plus references (what goto_definition + get_record-per-def + find_references would give). site scopes the reference search. Prefer this over calling goto_definition then find_references separately. max_refs caps returned references (total_references always reports the true count); null = all. context=true reads each reference's call-site source line into `text`.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "name": { "type": "string", "minLength": 1, "description": "Exact symbol name" },
-                    "site": optional_site(),
-                    "max_refs": { "type": ["integer", "null"], "minimum": 0, "default": 50, "description": "Cap on returned references; null = all" },
-                    "context": { "type": "boolean", "default": false, "description": "Read each reference's call-site source line into `text`" }
-                },
-                "required": ["name"]
-            }
-        },
-        {
-            "name": "get_records",
-            "description": "Fetch the complete bodies of several records by url in one call; returns one results envelope with every fetched record. max_chars caps each body (longer bodies truncated with a marker); omit for no cap.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "urls": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 100, "description": "Record urls to fetch full bodies for" },
-                    "max_chars": { "type": "integer", "minimum": 1, "description": "Cap each body to this many chars" }
-                },
-                "required": ["urls"]
-            }
-        },
-        {
-            "name": "grep_source",
-            "description": "Regex search over raw source text (literal patterns, not indexed symbols); lang and site narrow the scope. For symbol or full-text lookup use search_index instead.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "pattern": { "type": "string", "minLength": 1, "description": "Regex pattern (raw source search)" },
-                    "lang": { "type": "string", "description": "Language filter (rust|python|typescript|javascript|go|…)" },
-                    "site": optional_site()
-                },
-                "required": ["pattern"]
-            }
-        },
-        {
-            "name": "ast_query",
-            "description": "Tree-sitter structural search over raw source. lang is required (python|rust|typescript|javascript|go).",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "query": { "type": "string", "minLength": 1, "description": "Tree-sitter structural query" },
-                    "lang": { "type": "string", "description": "Language (python|rust|typescript|javascript|go)" },
-                    "site": optional_site()
-                },
-                "required": ["query", "lang"]
-            }
-        },
-        {
-            "name": "list_repos",
-            "description": "List indexed code repos with their symbol counts.",
-            "inputSchema": { "type": "object", "properties": {} }
-        },
-        {
-            "name": "list_sources",
-            "description": "List indexed sources. kind='doc' lists doc sets, 'code' lists repos; omit for all.",
-            "inputSchema": {
-                "type": "object",
-                "properties": { "kind": { "type": "string", "enum": ["code", "doc"], "description": "Filter to doc sets or code repos" } }
-            }
-        },
-        {
-            "name": "inspect_schema",
-            "description": "Inspect the dq store: tables, views, and their columns.",
-            "inputSchema": { "type": "object", "properties": {} }
-        }
-    ])
+/// Advertise only the tools and fields supported by the active profile.
+pub fn definitions() -> Vec<rmcp::model::Tool> {
+    use crate::{input::*, output::*};
+    use rmcp::{handler::server::tool::schema_for_input, model::Tool};
+
+    fn tool<T: schemars::JsonSchema + 'static>(
+        name: &'static str,
+        description: &'static str,
+    ) -> Tool {
+        Tool::new(
+            name,
+            description,
+            schema_for_input::<T>().expect("object tool input"),
+        )
+    }
+
+    let reader = reader_mode();
+    let mut tools = Vec::new();
+    tools.push(
+        tool::<ScanPydantic>(
+            "scan_pydantic",
+            "Check several Pydantic names, topics or section URLs in one local snapshot. checks \
+            follows input order. hit is a zero-based index into deduplicated results. fast \
+            misses mean no direct match. auto also tries hybrid search, which can suggest \
+            unrelated results. omitted means budget exhausted. follow expands one fresh graph \
+            target per result breadth-first. Batch selected URLs with get_records for full \
+            evidence.",
+        )
+        .with_output_schema::<Report<'static>>(),
+    );
+    tools.push(
+        tool::<SearchPydantic>(
+            "search_pydantic",
+            "Look up Pydantic AI, Graph, Harness and related docs offline. Pass a symbol or \
+            question, docs/ to browse the tree, a returned branch path ending in / to descend, \
+            or a section URL to open it. Auto tries topic paths, exact headings, qualified API \
+            paths, then hybrid search. Results give real section-relative lines and next_url. \
+            Set related=5 to predict useful next sections from the first hit. Follow \
+            graph.suggestions URLs to traverse relationships. Batch missing sections with \
+            get_records. Branch counts include descendants. total counts matching sections at \
+            this level for browsing.",
+        )
+        .with_output_schema::<Lookup>(),
+    );
+    if !reader {
+        tools.push(tool::<ScanIndex>(
+            "scan_index",
+            "Batch local code and docs searches. checks follows query order. Its hit indexes the \
+            deduplicated results array from zero. miss means no result, omitted means the byte \
+            budget was exhausted. Resolve selected IDs for evidence.",
+        ));
+        tools.push(tool::<ResolveRecords>(
+            "resolve_records",
+            "Fetch current indexed text by ID. Check status, revision and truncation before using \
+            a record as evidence.",
+        ));
+        tools.push(tool::<GetCitations>(
+            "get_citations",
+            "Resolve record IDs into citations without fetching record bodies. Check the revision \
+            against your evidence.",
+        ));
+        tools.push(tool::<AnnotateRecords>(
+            "annotate_records",
+            "Save local task-specific feedback after checking records. Use their exact IDs and \
+            revisions. Rate usefulness from 1 (low) to 5 (high). Reserve verified for evidence \
+            you tested. Never put sensitive information in labels.",
+        ));
+        tools.push(tool::<RecallRecords>(
+            "recall_records",
+            "Find local annotations by task, tag or alias. Verify current source text before \
+            relying on a saved annotation.",
+        ));
+    }
+    let search = tool::<SearchIndex>(
+        "search_index",
+        "Search indexed symbols and docs. Use task to apply matching local feedback. Results \
+            include id and revision for citations and annotation. mode='hybrid' (default) fuses \
+            BM25 with semantic vector search over doc records, so a paraphrase finds the page \
+            that names it differently; 'lexical' is BM25 only (exact names and identifiers); \
+            'vector' is semantic only. Code symbols are always matched lexically, and every mode \
+            falls back to lexical when no vectors are stored; the result's `mode` says which \
+            ran. kind='code'|'doc' scopes; site filters to one repo/doc set; category filters \
+            docs by llms.txt section. limit/offset paginate (offset skips leading matches); \
+            `total` counts all lexical matches or estimates the pool size for vector and hybrid \
+            modes. Pass full=true to get each truncated hit's complete `body` inline (no \
+            follow-up `get_record`); otherwise, if a hit's `truncated` is true, call \
+            `get_record` with its url. With full=true, max_chars caps each fetched body (capped \
+            hits keep truncated=true).",
+    )
+    .with_output_schema::<Search>();
+    tools.push(if reader {
+        search.with_input_schema::<ReaderSearch>()
+    } else {
+        search
+    });
+    let get_record = tool::<GetRecord>(
+        "get_record",
+        "Fetch the complete body of a record by its exact url (from a search hit).",
+    );
+    tools.push(if reader {
+        get_record.with_output_schema::<Rows<FullRecord<NoHandle>>>()
+    } else {
+        get_record.with_output_schema::<Rows<FullRecord>>()
+    });
+    tools.push(
+        tool::<FetchDocPage>(
+            "fetch_doc_page",
+            "Live-fetch the current text of a doc page, but ONLY a url that is already a record \
+            in the index (an indexed doc-set page). Use to refresh a record whose stored body is \
+            truncated or stale; the live page is cleaned to text. Refuses any url that is not an \
+            indexed doc record and any non-public/internal address. Not for discovering new \
+            pages: pass a url taken verbatim from a search_index/get_record hit.",
+        )
+        .with_output_schema::<Rows<Document>>(),
+    );
+    tools.push(
+        tool::<GotoDefinition>(
+            "goto_definition",
+            "Go to a symbol's definition(s) by exact name.",
+        )
+        .with_output_schema::<Rows<Definition>>(),
+    );
+    tools.push(
+        tool::<FindReferences>(
+            "find_references",
+            "Find exact symbol references, optionally scoped to one repo. With limit, truncated \
+            indicates more results. context=true reads only returned source lines.",
+        )
+        .with_output_schema::<References>(),
+    );
+    let explore_symbol = tool::<ExploreSymbol>(
+        "explore_symbol",
+        "Trace a symbol in one call: its definition(s) with full body (kind preserved) plus \
+            references (what goto_definition + get_record-per-def + find_references would give). \
+            site scopes the reference search. Prefer this over calling goto_definition then \
+            find_references separately. max_refs caps returned references (total_references \
+            always reports the true count); null = all. context=true reads each reference's \
+            call-site source line into `text`.",
+    );
+    tools.push(if reader {
+        explore_symbol.with_output_schema::<Explore<Definition>>()
+    } else {
+        explore_symbol.with_output_schema::<Explore<FullRecord>>()
+    });
+    let get_records = tool::<GetRecords>(
+        "get_records",
+        "Fetch the complete bodies of several records by url in one call; returns one results \
+            envelope with every fetched record. max_chars caps each body (longer bodies \
+            truncated with a marker); omit for no cap.",
+    );
+    tools.push(if reader {
+        get_records.with_output_schema::<Rows<FullRecord<NoHandle>>>()
+    } else {
+        get_records.with_output_schema::<Rows<FullRecord>>()
+    });
+    tools.push(
+        tool::<GrepSource>(
+            "grep_source",
+            "Regex search over raw source text (literal patterns, not indexed symbols); lang and \
+            site narrow the scope. For symbol or full-text lookup use search_index instead.",
+        )
+        .with_output_schema::<Rows<Hit>>(),
+    );
+    tools.push(
+        tool::<AstQuery>(
+            "ast_query",
+            "Tree-sitter structural search over raw source. lang is required \
+            (python|rust|typescript|javascript|go).",
+        )
+        .with_output_schema::<Rows<Hit>>(),
+    );
+    tools.push(
+        tool::<Empty>(
+            "list_repos",
+            "List indexed code repos with their symbol counts.",
+        )
+        .with_output_schema::<Rows<RepoInfo>>(),
+    );
+    let list_sources = tool::<ListSources>(
+        "list_sources",
+        "List indexed sources. kind='doc' lists doc sets, 'code' lists repos; omit for all.",
+    );
+    tools.push(if reader {
+        list_sources.with_output_schema::<Rows<SourceInfo>>()
+    } else {
+        list_sources.with_output_schema::<Rows<RepoInfo>>()
+    });
+    tools.push(
+        tool::<Empty>(
+            "inspect_schema",
+            "Inspect the dq store: tables, views, and their columns.",
+        )
+        .with_output_schema::<Rows<SchemaObject>>(),
+    );
+    tools
 }
 
 #[cfg(test)]
@@ -726,13 +656,19 @@ mod tests {
 
     #[test]
     fn definitions_expose_all_tools_with_schemas() {
-        let defs = definitions();
+        let defs = json!(definitions());
         let tools = defs.as_array().expect("definitions is an array");
         assert_eq!(tools.len(), 19);
         for tool in tools {
             assert!(tool.get("name").and_then(Value::as_str).is_some());
             assert!(tool.get("description").and_then(Value::as_str).is_some());
             assert_eq!(tool["inputSchema"]["type"], "object");
+            if reader_tool(tool["name"].as_str().unwrap()) {
+                assert_eq!(tool["outputSchema"]["type"], "object");
+                assert!(tool["outputSchema"]["required"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty()));
+            }
         }
     }
 

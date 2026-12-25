@@ -3,6 +3,10 @@ pub(crate) mod docs;
 mod related;
 mod scan;
 
+pub use docs::{Branch, Passage};
+pub use related::Neighborhood;
+pub use scan::Report;
+
 use crate::{query, records::Result as ResultOf, session::Model};
 use rusqlite::Connection;
 use serde_json::{json, Value};

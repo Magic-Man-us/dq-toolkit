@@ -19,18 +19,29 @@ If your desktop client cannot find `dq-mcp`, use the absolute path from `command
 
 ## Verify the connection
 
+DQ uses the official Rust MCP SDK (`rmcp`). For stdio clients using protocol version `2025-06-18`, send `initialize` with `protocolVersion`, `capabilities` and `clientInfo`. Wait for the server reply, check the negotiated version and send `notifications/initialized` before listing or calling tools. Each request needs its own ID. Notifications have no ID.
+
+From the repository root, run `python3 scripts/mcp_stdio.py "$(command -v dq-mcp)" tools/list '{}'` to check discovery in a fresh session.
+
 Call `list_sources` with `{"kind":"doc"}`. Look for `pydantic`, then call `search_index` with `{"query":"model_validate","site":"pydantic","limit":3}`. Check the returned `mode` and open a result with `get_record` using its `url`.
 
 | Goal | Tools |
 |---|---|
 | Inspect the index | `list_sources`, `list_repos`, `inspect_schema` |
 | Search one question or a batch | `search_index`, `scan_index` |
+| Look up Pydantic documentation or scan several questions | `search_pydantic`, `scan_pydantic` |
 | Read indexed content by URL | `get_record`, `get_records` |
 | Get a live copy of an indexed documentation page | `fetch_doc_page` |
 | Navigate code | `goto_definition`, `find_references`, `explore_symbol` |
 | Match text or syntax | `grep_source`, `ast_query` |
 | Retrieve selected records and citations | `resolve_records`, `get_citations` |
 | Save and recall task feedback | `annotate_records`, `recall_records` |
+
+## Read structured results
+
+All 14 tools in the [reader profile](managed.md) advertise a JSON Schema in `tools/list` under `outputSchema`. The same tools advertise schemas in standalone mode. Use the schema from the running server. For example, standalone `get_record` returns record IDs and revisions while the reader returns the indexed content without those handles.
+
+For a successful call, validate `result.structuredContent` against the tool’s schema. The first text block contains the same JSON for existing clients. Check `isError` first. Failures carry a text message and omit `structuredContent`. The five standalone-only tools keep their existing text responses.
 
 ## Find several answers and cite the evidence
 

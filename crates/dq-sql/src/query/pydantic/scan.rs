@@ -5,30 +5,38 @@ use super::{flag, lookup, query, Model, ResultOf};
 use serde::Serialize;
 use std::collections::HashMap;
 
-#[derive(Serialize)]
+#[derive(schemars::JsonSchema, Serialize)]
+#[schemars(deny_unknown_fields)]
 struct Check {
     mode: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "usize")]
     hit: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "i64")]
     total: Option<i64>,
 }
 
-#[derive(Serialize)]
+#[derive(schemars::JsonSchema, Serialize)]
+#[schemars(deny_unknown_fields)]
 struct Entry<'a> {
     url: &'a str,
     signature: String,
     lang: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "usize")]
     from: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "related::Relation")]
     relation: Option<related::Relation>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
     preview: Option<String>,
 }
 
-#[derive(Serialize)]
-struct Report<'a> {
+#[derive(schemars::JsonSchema, Serialize)]
+#[schemars(deny_unknown_fields)]
+pub struct Report<'a> {
     checks: Vec<Check>,
     results: Vec<Entry<'a>>,
     clipped: bool,

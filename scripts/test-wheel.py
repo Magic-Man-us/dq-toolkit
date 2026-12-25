@@ -7,7 +7,8 @@ import subprocess
 import sys
 import tempfile
 
-from bench_mcp import ROOT, session
+from bench_mcp import ROOT
+from mcp_stdio import connect
 
 wheel = Path(sys.argv[1]).resolve(strict=True)
 version = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["version"]
@@ -33,17 +34,16 @@ with tempfile.TemporaryDirectory() as scratch:
             [binary / name, "--help"], env=env, check=True, capture_output=True
         )
     subprocess.run([binary / "dq-sql", "rebuild"], env=env, check=True, timeout=240)
-    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}
-    response = subprocess.check_output(
-        [binary / "dq-mcp"],
-        env=env,
-        input=json.dumps(init) + "\n",
-        text=True,
-        timeout=20,
-    )
-    if json.loads(response)["result"]["serverInfo"]["version"] != version:
-        raise RuntimeError("Installed MCP version does not match the plugin")
-    with session(binary, env) as (call, _):
+    with connect(binary / "dq-mcp", env) as (rpc, info, _):
+        if info["serverInfo"]["version"] != version:
+            raise RuntimeError("Installed MCP version does not match the plugin")
+
+        def call(name: str, **arguments: object) -> dict:
+            """Read the typed result from the installed server."""
+            reply = rpc("tools/call", dict(name=name, arguments=arguments))
+            assert reply["structuredContent"] == json.loads(reply["content"][0]["text"])
+            return reply["structuredContent"]
+
         sources = call("list_sources", kind="doc")["results"]
         if not any(row["repo"] == "pydantic" and row["symbols"] > 0 for row in sources):
             raise RuntimeError("Missing bundled Pydantic sources")

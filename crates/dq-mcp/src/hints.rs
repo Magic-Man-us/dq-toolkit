@@ -80,7 +80,7 @@ impl Hints {
         }
     }
 
-    // Called after writing the MCP reply, so a slow disk won't delay that reply.
+    // Publish at the batch boundary and flush the last partial batch on shutdown.
     pub fn flush_due(&mut self) {
         if self.calls >= BATCH {
             self.flush();

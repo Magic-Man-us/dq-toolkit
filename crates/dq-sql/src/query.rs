@@ -9,7 +9,7 @@ pub struct Def {
     pub end_line: i64,
     pub kind: String,
 }
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(schemars::JsonSchema, Debug, Clone, serde::Serialize)]
 pub struct Ref {
     pub repo: String,
     pub path: String,
@@ -18,11 +18,14 @@ pub struct Ref {
     /// The ref's 1-based source line, read from `root/path` only when `context` is
     /// requested; `None` when context is off or the file/line can't be resolved.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
     pub text: Option<String>,
 }
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(schemars::JsonSchema, Debug, Clone, serde::Serialize)]
+#[schemars(deny_unknown_fields)]
 pub struct SearchHit {
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
     pub body: Option<String>,
     #[serde(flatten)]
     pub handle: crate::records::Handle,
@@ -113,7 +116,8 @@ fn excerpt(body: &str, query: &str, max: usize) -> (String, bool) {
     }
     (s, lead || tail)
 }
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(schemars::JsonSchema, Debug, Clone, serde::Serialize)]
+#[schemars(deny_unknown_fields)]
 pub struct FullRecord<H = crate::records::Handle> {
     #[serde(flatten)]
     pub handle: H,
@@ -156,16 +160,19 @@ pub(crate) fn get_with<H>(
     rows.collect()
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(schemars::JsonSchema, Debug, Clone, serde::Serialize)]
+#[schemars(deny_unknown_fields)]
 pub struct RepoInfo {
     pub repo: String,
     #[serde(rename = "symbols")]
     pub symbol_count: i64,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(schemars::JsonSchema, Debug, Clone, serde::Serialize)]
+#[schemars(deny_unknown_fields)]
 pub struct SchemaObject {
     #[serde(rename = "type")]
+    #[schemars(extend("enum" = ["table", "view"]))]
     pub kind: String,
     pub name: String,
     pub columns: Vec<String>,
@@ -329,7 +336,7 @@ pub fn manifest(conn: &Connection) -> rusqlite::Result<Vec<RepoInfo>> {
     rows.collect()
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize, Default)]
+#[derive(schemars::JsonSchema, Debug, serde::Serialize, serde::Deserialize, Default)]
 pub struct Freshness {
     pub status: String,
     pub verified_at: Option<i64>,
@@ -339,7 +346,8 @@ pub struct Freshness {
     details: serde_json::Map<String, serde_json::Value>,
 }
 
-#[derive(Debug, serde::Serialize)]
+#[derive(schemars::JsonSchema, Debug, serde::Serialize)]
+#[schemars(deny_unknown_fields)]
 pub struct SourceInfo {
     pub repo: String,
     #[serde(rename = "symbols")]
@@ -524,7 +532,8 @@ fn match_expr(
 }
 
 /// How `search_with` ranks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(schemars::JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[schemars(rename_all = "lowercase")]
 pub enum SearchMode {
     /// BM25 only.
     Lexical,
@@ -611,6 +620,7 @@ fn search_with(
 
 mod hierarchy;
 pub(crate) mod pydantic;
+pub use pydantic::{Branch, Neighborhood, Passage, Report};
 mod ranked;
 pub(crate) use ranked::Retrieval;
 

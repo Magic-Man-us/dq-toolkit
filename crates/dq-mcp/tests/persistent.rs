@@ -2,6 +2,23 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 
+fn initialize(input: &mut impl Write, output: &mut impl BufRead) {
+    let request = json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{
+        "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}
+    }});
+    writeln!(input, "{request}").unwrap();
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    let reply: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(reply["id"], 0);
+    assert!(reply["result"]["capabilities"]["tools"].is_object());
+    assert_eq!(reply["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(reply["result"]["serverInfo"]["name"], "dq");
+    assert!(reply["result"]["capabilities"]["resources"].is_object());
+    let ready = json!({"jsonrpc":"2.0","method":"notifications/initialized"});
+    writeln!(input, "{ready}").unwrap();
+}
+
 #[test]
 fn stdio_reads_commits_and_recovers_from_errors_without_a_cli_binary() {
     let dir = std::env::temp_dir().join(format!("dq-reader-{}", std::process::id()));
@@ -18,15 +35,20 @@ fn stdio_reads_commits_and_recovers_from_errors_without_a_cli_binary() {
     {
         let mut input = server.stdin.take().unwrap();
         let mut output = BufReader::new(server.stdout.take().unwrap());
+        initialize(&mut input, &mut output);
+        let mut id = 0;
         let last_hit = std::cell::Cell::new(false);
         let mut call = |name: &str, args: Value| {
-            let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}});
+            id += 1;
+            let request = json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":args}});
             writeln!(input, "{request}").unwrap();
             let mut line = String::new();
             output.read_line(&mut line).unwrap();
             let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["id"], id);
             let text = reply["result"]["content"][0]["text"].as_str().unwrap();
             if reply["result"]["isError"] == true {
+                assert!(reply["result"].get("structuredContent").is_none());
                 Err(text.to_string())
             } else {
                 if matches!(name, "search_index" | "get_record" | "get_records") {
@@ -35,7 +57,9 @@ fn stdio_reads_commits_and_recovers_from_errors_without_a_cli_binary() {
                         last_hit.set(reply["result"]["_meta"]["dq_cache_hit"].as_bool().unwrap());
                     }
                 }
-                Ok(serde_json::from_str::<Value>(text).unwrap())
+                let content = serde_json::from_str::<Value>(text).unwrap();
+                assert_eq!(reply["result"]["structuredContent"], content);
+                Ok(content)
             }
         };
         assert!(call("list_repos", json!({})).is_err());
@@ -159,10 +183,16 @@ fn standalone_batch_keeps_feedback_locators_for_repeated_urls() {
     let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
         "name":"get_records", "arguments":{"urls":["a.rs#L1-L2","missing","a.rs#L1-L2"]}
     }});
-    writeln!(server.stdin.take().unwrap(), "{request}").unwrap();
-    let response = server.wait_with_output().unwrap();
-    assert!(response.status.success());
-    let reply: Value = serde_json::from_slice(&response.stdout).unwrap();
+    let mut input = server.stdin.take().unwrap();
+    let mut output = BufReader::new(server.stdout.take().unwrap());
+    initialize(&mut input, &mut output);
+    writeln!(input, "{request}").unwrap();
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    drop(input);
+    assert!(server.wait().unwrap().success());
+    let reply: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(reply["id"], 1);
     let result: Value =
         serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     let rows = result["results"].as_array().unwrap();

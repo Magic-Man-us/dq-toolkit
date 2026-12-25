@@ -21,7 +21,7 @@ fn digest(fields: &[&str]) -> String {
     )
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(schemars::JsonSchema, Clone, Debug, Serialize)]
 pub struct Handle {
     pub id: String,
     pub revision: String,

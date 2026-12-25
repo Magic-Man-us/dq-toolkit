@@ -240,7 +240,7 @@ fn cmd_rebuild(args: &[String]) {
     match dq_sql::docs::load_docsets(&mut conn, &root) {
         Ok(n) => {
             eprintln!(
-                "rebuild: {} repos indexed, {} unchanged; {} doc records from {}",
+                "rebuild: {} repos indexed, {} unchanged; {} standalone doc records from {}",
                 stats.indexed,
                 stats.skipped,
                 n,
@@ -248,7 +248,7 @@ fn cmd_rebuild(args: &[String]) {
             );
             // Vectors are an addition to BM25, not a requirement: a model that can't
             // load leaves lexical search intact, so this warns instead of failing.
-            if let Err(e) = embed_docs(&mut conn) {
+            if let Err(e) = dq_sql::docs::embed_rebuild(&mut conn, &root) {
                 eprintln!("rebuild: doc vectors skipped — {e}; search stays lexical");
             }
         }

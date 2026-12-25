@@ -1,8 +1,8 @@
 //! Dense vectors for doc records: sqlite-vec storage, model2vec embedding, and KNN.
 //!
 //! Vectors live in the `symbols_vec` vec0 table keyed by `symbols.id`, partitioned by
-//! `repo` so a `--site` filter narrows the KNN the same way it narrows BM25. Doc rows
-//! are deleted and reinserted on every `rebuild`, so their ids churn; `embed_cache`
+//! `repo` so a `--site` filter narrows the KNN the same way it narrows BM25. Replaced
+//! collections can change doc row IDs, so `embed_cache`
 //! keeps each vector under a key derived from the model id and the embedded text, and a
 //! sync only runs the model for text it has not seen. Only `kind='doc'` rows are
 //! embedded: code symbols already have exact `def`/`refs`/`grep` lookups.
@@ -132,11 +132,27 @@ pub fn sync_in(
     model: &str,
     embedder: Option<&Embedder>,
 ) -> rusqlite::Result<SyncStats> {
+    sync_excluding(tx, model, embedder, &HashSet::new())
+}
+
+/// Preserve externally managed vectors during a standalone JSONL refresh.
+/// A change of vector space requires the worker to advance its checkpoints.
+pub fn sync_excluding(
+    tx: &rusqlite::Transaction<'_>,
+    model: &str,
+    embedder: Option<&Embedder>,
+    protected: &HashSet<String>,
+) -> rusqlite::Result<SyncStats> {
     let previous = active_model(tx)?;
     let model = match embedder {
         Some(emb) => {
             let fingerprint = emb.fingerprint();
             if previous.as_deref() != Some(fingerprint) {
+                if !protected.is_empty() {
+                    return Err(rusqlite::Error::ToSqlConversionFailure(
+                        "model change requires a managed vector refresh".into(),
+                    ));
+                }
                 tx.execute("DELETE FROM symbols_vec", [])?;
                 tx.execute(
                     "INSERT OR REPLACE INTO embed_cache(key, vec) VALUES(?,?)",
@@ -152,7 +168,8 @@ pub fn sync_in(
         let rows = s.query_map([], |r| r.get(0))?;
         rows.collect::<rusqlite::Result<_>>()?
     };
-    // (id, repo, cache key, text) for every doc row lacking a vector.
+    // Bound pending text and vector buffers during a large import.
+    const BATCH_SIZE: usize = 512;
     let mut todo: Vec<Pending> = Vec::new();
     let mut live_keys: HashSet<String> = HashSet::new();
     let mut stats = SyncStats::default();
@@ -166,10 +183,20 @@ pub fn sync_in(
             if embedder.is_some() {
                 live_keys.insert(key.clone());
             }
+            // Include managed cache keys in the live set but never fill
+            // holes that belong to an in-progress projection.
+            let repo: String = r.get(1)?;
+            if protected.contains(&repo) {
+                continue;
+            }
             if have.contains(&id) {
                 stats.present += 1;
             } else {
-                todo.push((id, r.get(1)?, key, text));
+                todo.push((id, repo, key, text));
+                if todo.len() == BATCH_SIZE {
+                    fill(tx, &todo, embedder, &mut stats)?;
+                    todo.clear();
+                }
             }
         }
     }
@@ -438,6 +465,27 @@ mod tests {
             .query_row("SELECT count(*) FROM embed_cache", [], |r| r.get(0))
             .unwrap();
         assert_eq!(cached, 1);
+    }
+
+    #[test]
+    fn standalone_fill_leaves_managed_gaps_for_the_worker() {
+        let mut c = conn();
+        add_doc(&c, "remote", "title");
+        add_doc(&c, "local", "title");
+        c.execute(
+            "INSERT INTO embed_cache(key, vec) VALUES (?, ?)",
+            params![
+                cache_key("m", &doc_text("title", "body")),
+                to_blob(&unit(2))
+            ],
+        )
+        .unwrap();
+        let tx = c.transaction().unwrap();
+        let stats = sync_excluding(&tx, "m", None, &HashSet::from(["remote".into()])).unwrap();
+        tx.commit().unwrap();
+        assert_eq!(stats.cached, 1);
+        assert!(has_vectors(&c, Some("local")));
+        assert!(!has_vectors(&c, Some("remote")));
     }
 
     #[test]

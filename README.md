@@ -21,7 +21,7 @@ Install the [published preview](https://pypi.org/project/dq-toolkit/0.2.0rc4/) w
 uv tool install dq-toolkit==0.2.0rc4
 ```
 
-**Already using DQ?** Rebuilding replaces the documentation in your current index. For an isolated trial, run `export XDG_DATA_HOME="$(mktemp -d)"` first and keep using the same shell.
+**Already using DQ?** The published 0.2.0rc4 preview replaces all documentation during standalone rebuilds. See [source builds and managed indexes](guides/index.md#protecting-the-index-during-updates). For an isolated trial, run `export XDG_DATA_HOME="$(mktemp -d)"` first and keep using the same shell.
 
 From an empty directory, build the index and find the Pydantic reference for `model_validate`.
 
